@@ -5,14 +5,14 @@
 // owner/admin/recruiter of that customer org (R3-7). The keyset is `(created_at, id)`: `created_at` travels as the
 // exact text Postgres printed (to_json, microseconds), never through a JS Date. Options are texts only, never ids; no
 // key, param spec or answer field exists in the row or the card (I-M1-5). SQL text is constant; values are bound.
-import { LibraryItemCard, type PageCursor } from '@trace/shared/contracts/m1';
+import { ItemFormat, LibraryItemCard, type PageCursor } from '@trace/shared/contracts/m1';
 import { z } from 'zod';
 import { openApiDb, type ApiDb } from '../candidate/api-db.js';
 import { OrgError, orgFail, type OrgCaller } from '../tests/org-context.js';
 
 export interface LibraryBrowseInput {
   skillKey?: string;
-  format?: 'mcq' | 'written';
+  format?: ItemFormat;
   difficultyMin?: number;
   difficultyMax?: number;
   /** The keyset after which to read, or null for the first page. */
@@ -40,7 +40,7 @@ const BROWSE_SQL =
 
 const BrowseRow = z.object({
   library_item_version_id: z.uuid(),
-  format: z.enum(['mcq', 'written']),
+  format: ItemFormat,
   skill_key: z.string(),
   difficulty: z.coerce.number(),
   stem: z.string(),

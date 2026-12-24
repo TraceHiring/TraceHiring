@@ -3,6 +3,7 @@
 // of DC-D6, §8). Lead-only: it starts and resets the shared local Supabase stack.
 //   node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled | --pg-fault-proxy]
 //                              [--spec=<file>.spec.ts]... [--outage-minutes=<3..29>]
+//   node scripts/e2e-local.mjs --phone
 // 1. Docker check, the test-rls lock, `supabase start -x …` and `supabase db reset` (withLocalStack).
 // 2. Reads the local stack's URLs and publishable key (`supabase status`) and builds both apps
 //    (`pnpm --filter @trace/candidate --filter @trace/recruiter build`) with the demo outbox on
@@ -36,7 +37,9 @@
 //    step fails or the whole run takes longer than the 25-minute CI job limit.
 // Every value is local and synthetic; nothing reads a repository secret. Child output is redacted
 // before it is printed or written (it can hold the local stack's keys or a connection URL).
-// --ci marks the run as the CI job's in the manifest; --stop runs `supabase stop` at the end.
+// --ci marks the run as the CI job's in the manifest; --stop runs `supabase stop` at the end. With --ci the last step
+// copies every report that holds no secret value of the run to e2e/checked-reports, the only folder the job uploads
+// (scripts/lib/report-secrets.mjs, D1-SEC-3); a report that holds one stays out and fails the run.
 // --test-scheduled (M2 R5-28, the e2e-m2-bulk CI job) starts the edge+jobs session with wrangler's
 // --test-scheduled and allows that job's 40-minute limit. DC-M2-6 (2026-10-31, wrangler 4.149.0): in the
 // multi-config session the plain /__scheduled route reaches only edge, the session's first Worker; the jobs
@@ -59,6 +62,8 @@
 // --spec=<file> (repeatable) and --outage-minutes=<n> (with --pg-fault-proxy) are for a local try while a spec is being
 // written (M3a BUILD 4): only the named e2e/tests files, or a chaos outage shorter than the exit gates ask for. Both
 // are refused with --ci, and the manifest then says `partial-pass`, never `pass`: such a run proves no gate.
+// --phone (M3b DC-M3b-3, DC-M3b-8; docs/progress/m3b-phone-test.md) runs only e2e/phone: a person takes a test on a real
+// phone on the USB cable while the stack stays up, for at most two hours. A run of its own, never in CI.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -90,6 +95,7 @@ import {
   runSql,
 } from './ops/lib.mjs';
 import { proxiedDbUrl, startPgFaultProxy } from './lib/pg-fault-proxy.mjs';
+import { CHECKED_DIR, REPORT_DIRS, publishReports } from './lib/report-secrets.mjs';
 import { defaultDeps as stackDefaults, redact, withLocalStack } from './test-rls.mjs';
 
 export const LIMIT_MS = 25 * 60 * 1000;
@@ -97,6 +103,8 @@ export const LIMIT_MS = 25 * 60 * 1000;
 export const BULK_LIMIT_MS = 40 * 60 * 1000;
 /** The e2e-m3a-chaos job's limit (M3a A-25: the chaos runs in real time), used with --pg-fault-proxy. */
 export const CHAOS_LIMIT_MS = 120 * 60 * 1000;
+/** How long the stack stays up for a person with a phone (--phone). */
+export const PHONE_LIMIT_MS = 120 * 60 * 1000;
 /** The Playwright project of the chaos specs (e2e/playwright.config.ts), the only one --pg-fault-proxy runs. */
 export const CHAOS_PROJECT = 'm3a-chaos';
 /** That project's Playwright JSON report (e2e/playwright.config.ts writes it), read after the run. */
@@ -112,12 +120,13 @@ export const CHAOS_GATE_SPECS = Object.freeze({
 });
 /** The gate spec that cuts Postgres. */
 const CHAOS_PG_SPEC = 'm3a-chaos-postgres.spec.ts';
-/** Blanks the chaos variables a developer's shell may hold: runInherit passes its own environment on. */
+/** Blanks the chaos and phone variables a developer's shell may hold: runInherit passes its own environment on. */
 export const CHAOS_ENV_OFF = Object.freeze({
   E2E_M3A_CHAOS: '',
   E2E_PG_FAULT_URL: '',
   E2E_M3A_OUTAGE_MINUTES: '',
   E2E_M3A_CHAOS_TRY: '',
+  E2E_PHONE: '',
 });
 /** `--spec=`: a bare file name of e2e/tests, never a path or an option. */
 const SPEC_FLAG = /^--spec=([a-z0-9][a-z0-9-]*\.spec\.ts)$/;
@@ -239,6 +248,24 @@ export const USERS = Object.freeze(
       roles: 'recruiter',
       name: `E2E M3a ${spec} recruiter`,
     })),
+    // M3b: the same, one per spec file.
+    ...[
+      'axe',
+      'voice-upload',
+      'voice-hold',
+      'voice-gate',
+      'consent-gate',
+      'withdrawal',
+      'keyboard',
+      'practice',
+      'allowlist',
+      'status',
+    ].map((spec) => ({
+      key: `M3B_${spec.replace('-', '_').toUpperCase()}`,
+      email: `e2e-m3b-${spec}@example.test`,
+      roles: 'recruiter',
+      name: `E2E M3b ${spec} recruiter`,
+    })),
   ].map((u) => Object.freeze(u)),
 );
 /**
@@ -256,7 +283,8 @@ const WRANGLER = 'node_modules/wrangler/bin/wrangler.js';
 const VITE = (app) => `apps/${app}/node_modules/vite/bin/vite.js`;
 const USAGE =
   'usage: node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled | --pg-fault-proxy] ' +
-  '[--spec=<file>.spec.ts]... [--outage-minutes=<3..29>] (the last two: local tries, not with --ci)';
+  '[--spec=<file>.spec.ts]... [--outage-minutes=<3..29>] (the last two: local tries, not with --ci)\n' +
+  '       node scripts/e2e-local.mjs --phone';
 const TAIL_LINES = 20;
 const TOOL = 'e2e-local';
 
@@ -329,7 +357,17 @@ export function stackProcesses(persistDir, config, { testScheduled = false } = {
 }
 
 /** Pattern redaction (test-rls.mjs) and then, L1, every generated value of the run by value (the KEK is base64). */
-const scrub = (text, values = []) => redactValues(redact(String(text)), values);
+const scrub = (text, secrets = []) =>
+  redactValues(
+    redact(String(text)),
+    secrets.map(({ value }) => value),
+  );
+
+/** The secrets of the local stack itself, by the name `supabase status` gives them. */
+const stackSecrets = (raw) =>
+  Object.entries(raw ?? {})
+    .filter(([name, value]) => /SECRET|SERVICE_ROLE|DB_URL/.test(name) && value !== '')
+    .map(([name, value]) => ({ name, value }));
 
 const tail = (text, values = []) =>
   String(text)
@@ -688,7 +726,8 @@ async function operator(deps, step, run, argv, extraEnv = {}) {
 /**
  * Step 2b: the login-role passwords, the keys, the Worker files and the synthetic users and org.
  * Writes only into the state folder (`config`, configPaths()). Returns the extra Playwright env. Every generated
- * value goes into `generated` (when given) as soon as it exists, so the caller can redact it from logs (L1).
+ * value goes into `generated` (when given; `{ name, value }`) as soon as it exists, so the caller can redact it from
+ * logs (L1) and look for it in the reports (D1-SEC-3).
  * `workerDbUrl` is the database URL the api and jobs Workers get their logins on (the fault proxy's with
  * --pg-fault-proxy); everything else here uses the stack's own.
  * @returns {Promise<{ ok: true, playwrightEnv: Record<string, string> } | { ok: false, problems: string[] }>}
@@ -701,7 +740,9 @@ export async function prepareLocal(
     const passwords = Object.fromEntries(
       LOGIN_ROLES.map(({ login }) => [login, deps.randomHex(24)]),
     );
-    generated.push(...Object.values(passwords));
+    for (const [login, value] of Object.entries(passwords)) {
+      generated.push({ name: `the password of ${login}`, value });
+    }
     const roles = deps.runSql({ url: stack.dbUrl, sql: loginRolesSql(passwords), vars: {} });
     if (!roles.ok) {
       throw new StepFailure(
@@ -712,7 +753,12 @@ export async function prepareLocal(
     const hmacKey = deps.randomHex(32);
     // L1: one KEK per run for both the api and jobs; it lives only in the two files of the state folder.
     const devKek = deps.randomBase64(DEV_KEK_BYTES);
-    generated.push(hmacKey, devKek, keys.privateJwk, JSON.parse(keys.privateJwk).d);
+    generated.push(
+      { name: 'MEDIA_LINK_HMAC_KEY', value: hmacKey },
+      { name: 'KEY_MANAGER_DEV_KEK', value: devKek },
+      { name: 'CANDIDATE_TOKEN_PRIVATE_JWK', value: keys.privateJwk },
+      { name: 'CANDIDATE_TOKEN_PRIVATE_JWK', value: JSON.parse(keys.privateJwk).d },
+    );
     const secrets = workerSecrets({
       stack: { ...stack, dbUrl: workerDbUrl },
       passwords,
@@ -734,7 +780,7 @@ export async function prepareLocal(
 
     // The synthetic users, the org and its members (prior art: scripts/test-auth-local.mjs).
     const password = `E2e${deps.randomHex(12)}9`;
-    generated.push(password);
+    generated.push({ name: 'E2E_USER_PASSWORD', value: password });
     const { enrolSmokeUser: enrol, createOrg: create, addMember: add } = deps.operators;
     const ids = {};
     for (const u of USERS) {
@@ -760,6 +806,8 @@ export async function prepareLocal(
       owner.name,
       '--request-id',
       randomUUID(),
+      '--grievance-contact',
+      'grievance@example.test',
     ]);
     for (const u of USERS.filter((x) => x.roles !== null)) {
       await operator(deps, `add-member (${u.email})`, add, [
@@ -818,6 +866,7 @@ export function defaultDeps(overrides) {
     readText: (file) => readFileSync(file, 'utf8'),
     readMeasurement,
     startPgFaultProxy,
+    publishReports,
     // Owner-only on POSIX; never overwrites (the state folder is new for every run).
     writeSecret: (file, text) => {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -835,7 +884,8 @@ export async function main(options) {
   // The bulk run and the chaos run are two different runs (L5, A-25), never one.
   const both = argv.includes('--test-scheduled') && argv.includes('--pg-fault-proxy');
   const attempt = localTry(argv);
-  if (both || attempt === null || !attempt.rest.every((a) => FLAGS.includes(a))) {
+  const phone = argv.length === 1 && argv[0] === '--phone';
+  if (both || attempt === null || !(phone || attempt.rest.every((a) => FLAGS.includes(a)))) {
     error(USAGE);
     return 2;
   }
@@ -849,7 +899,13 @@ export async function main(options) {
   const ci = argv.includes('--ci');
   const testScheduled = argv.includes('--test-scheduled');
   const pgFaultProxy = argv.includes('--pg-fault-proxy');
-  const limitMs = testScheduled ? BULK_LIMIT_MS : pgFaultProxy ? CHAOS_LIMIT_MS : LIMIT_MS;
+  const limitMs = testScheduled
+    ? BULK_LIMIT_MS
+    : pgFaultProxy
+      ? CHAOS_LIMIT_MS
+      : phone
+        ? PHONE_LIMIT_MS
+        : LIMIT_MS;
   const t0 = now();
   const phases = {};
   let playwright = null;
@@ -858,8 +914,14 @@ export async function main(options) {
   // registered first, so it runs first: it kills every process tree, removes the state folder and
   // (security review SEC-E2) drops the login roles once they were set, best effort and synchronous.
   const live = { handles: [], proxy: null, stateDir: null, rolesDbUrl: null };
-  /** L1: every value generated in this run, redacted by value from each printed tail and process log. */
+  /**
+   * L1: every secret value of this run (`{ name, value }`), redacted by value from each printed tail and process log, and
+   * looked for in the reports that leave CI.
+   */
   const generated = [];
+  // D1-SEC-3 (d): the job uploads CHECKED_DIR only, so nothing of an earlier run may lie there.
+  const checkedDir = path.join(root, ...CHECKED_DIR.split('/'));
+  if (ci) rmSync(checkedDir, { recursive: true, force: true });
   const onSignal = () => {
     for (const h of live.handles) h.killNow();
     live.proxy?.killNow();
@@ -877,8 +939,10 @@ export async function main(options) {
 
   const result = await withLocalStack(deps, { stop: argv.includes('--stop') }, async () => {
     phases.supabase_ms = now() - t0;
-    const read = readStack(deps.stackEnv());
+    const stackEnv = deps.stackEnv();
+    const read = readStack(stackEnv);
     if (!read.ok) return [read.problem];
+    generated.push(...stackSecrets(stackEnv));
     const { stack } = read;
     log(`${TOOL}: building the candidate and recruiter apps (demo outbox on, local edge origin)`);
     const tb = now();
@@ -966,14 +1030,18 @@ export async function main(options) {
       phases.stack_ms = now() - ts;
       if (problems.length > 0) return problems;
 
-      const run_ = playwrightRun(testScheduled, live.proxy?.controlUrl ?? null, attempt);
+      const run_ = phone
+        ? { args: ['test', '--project', 'phone'], env: { E2E_PHONE: '1' } }
+        : playwrightRun(testScheduled, live.proxy?.controlUrl ?? null, attempt);
       const only = attempt.partial
         ? run_.args.slice(1).join(' ')
         : testScheduled
           ? BULK_SPEC
           : pgFaultProxy
             ? `project ${CHAOS_PROJECT}`
-            : null;
+            : phone
+              ? 'the phone run'
+              : null;
       log(`${TOOL}: the stack is up; running Playwright${only === null ? '' : ` (${only} only)`}`);
       const tp = now();
       playwright = await deps.runInherit(
@@ -1075,11 +1143,32 @@ export async function main(options) {
       `the run took ${Math.round(totalMs / 1000)} s, over the ${limitMs / 60000}-minute CI job limit (${job})`,
     );
   }
+  /** Copies what is clean to the folder the job uploads (with --ci); the rest is a problem of the run. */
+  const publish = (from) => {
+    if (!ci) return;
+    try {
+      const { problems: kept, unseen } = deps.publishReports({ root, from, secrets: generated });
+      problems.push(...kept);
+      if (unseen > 0) {
+        const what = unseen === 1 ? 'video or picture is' : 'videos and pictures are';
+        const show = unseen === 1 ? 'it shows' : 'they show';
+        log(`${TOOL}: ${unseen} ${what} in the upload; what ${show} was not checked`);
+      }
+    } catch (e) {
+      problems.push(`could not check the reports (${codeOf(e)}): nothing is uploaded`);
+      rmSync(checkedDir, { recursive: true, force: true });
+    }
+  };
+  // Also after a failed Playwright, and after the Workers stopped: their logs are part of the reports. Only what the check
+  // itself puts there may lie in the folder.
+  if (ci) rmSync(checkedDir, { recursive: true, force: true });
+  publish(REPORT_DIRS);
   const manifest = {
     check: 'DC-D9',
     ci,
     test_scheduled: testScheduled,
     ...(pgFaultProxy ? { pg_fault_proxy: true } : {}),
+    ...(phone ? { phone: true } : {}),
     sha: env.GITHUB_SHA ?? null,
     platform: process.platform,
     node: process.version,
@@ -1091,16 +1180,17 @@ export async function main(options) {
     ...(attempt.partial
       ? { partial: { specs: attempt.specs, outage_minutes: attempt.outageMinutes } }
       : {}),
-    result: problems.length > 0 ? 'fail' : attempt.partial ? 'partial-pass' : 'pass',
+    result: problems.length > 0 ? 'fail' : attempt.partial || phone ? 'partial-pass' : 'pass',
   };
   deps.writeFile(path.join(root, ...MANIFEST.split('/')), `${JSON.stringify(manifest, null, 2)}\n`);
+  publish([MANIFEST]);
   log(`${TOOL}: ${JSON.stringify(manifest)}`);
   if (problems.length > 0) {
     for (const p of problems) error(p.startsWith('  | ') ? p : `${TOOL}: ${p}`);
     error(`${TOOL}: FAILED`);
     return 1;
   }
-  const what = attempt.partial ? 'OK (a local try: it proves no gate)' : 'OK';
+  const what = attempt.partial || phone ? 'OK (a local try: it proves no gate)' : 'OK';
   log(`${TOOL}: ${what} in ${Math.round(totalMs / 1000)} s`);
   return 0;
 }

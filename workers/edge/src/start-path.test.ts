@@ -144,7 +144,8 @@ describe('no OTP load in the start minute (AT-M2-10)', () => {
     const otp = h.otp.calls.slice(otpBefore).map((c) => c.method);
     expect(otp).not.toContain('issue');
     expect(otp).not.toContain('verify');
-    expect(otp).toEqual(['lobbyGate', 'closePhotos', 'clearLobbyNonce']);
+    // M3b B-10: the declared flags are read once, before anything else.
+    expect(otp).toEqual(['lobbyGate', 'lobbyRecord', 'closePhotos', 'clearLobbyNonce']);
     expect(h.calls.slice(apiBefore).map((c) => c.method)).toEqual([
       'sessionGrant',
       'sessionStarted',

@@ -88,6 +88,19 @@ const readWatch = async (page: Page): Promise<Sight[]> => {
   return log;
 };
 
+/**
+ * What M3b put beside the question, and all that still works in a pause: none of it answers, moves on or submits. Every other
+ * button is off, and so is the text field of the notes (`Scratchpad`, disabled with the answers).
+ */
+const BESIDE_THE_QUESTION = [
+  'Skip to the question',
+  'English',
+  'हिन्दी',
+  'Help',
+  'Notes',
+  'Something happened?',
+];
+
 /** The question is not in the document at all, nothing takes an answer, and the page says why. */
 const expectPaused = async (ui: CandidateUi, typed: readonly string[]) => {
   await expect(ui.page.getByText(PAUSED_LINE, { exact: true })).toBeVisible();
@@ -109,7 +122,7 @@ const expectPaused = async (ui: CandidateUi, typed: readonly string[]) => {
     prompt: false,
     answer: false,
     fields: 0,
-    enabled: [],
+    enabled: BESIDE_THE_QUESTION,
   });
 };
 

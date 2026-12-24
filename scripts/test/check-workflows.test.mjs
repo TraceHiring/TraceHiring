@@ -27,6 +27,7 @@ import {
   E2E_STAGING_RUN_CMD,
   E2E_STAGING_RUN_MINUTES,
   E2E_STAGING_SECRET_USERS,
+  E2E_STAGING_WARNING,
   STAGING_SECRET_USERS,
   PAGES_STEP_LINES,
   BUILD_ONLY_ENV,
@@ -44,6 +45,7 @@ import {
   secretRefs,
 } from '../check-workflows.mjs';
 import { REQUIRED_VARS } from '../check-deploy-vars.mjs';
+import { CHECKED_DIR } from '../lib/report-secrets.mjs';
 import { cleanupTempDirs, makeTempDir, writeFiles } from './fixtures/checks/temp-repo.mjs';
 
 afterEach(cleanupTempDirs);
@@ -167,7 +169,7 @@ describe('parseYaml (the subset GitHub workflows use)', () => {
       'e2e/test-results\n!e2e/test-results/**/*.zip\n',
     );
     expect(d.on.workflow_dispatch.inputs.run_e2e).toEqual({
-      description: 'Run the e2e jobs',
+      description: 'Allow the e2e jobs',
       type: 'boolean',
       default: true,
     });
@@ -2323,8 +2325,9 @@ describe('deploy-staging chain (d1 §7.1)', () => {
 });
 
 // DC-D9 and the Linux half of DC-D6 (specs/d1-demo-slice.md §7.1, §8): the local E2E stack runs in
-// its own job, on a manual dispatch (run_e2e) or a pull request from a d1/** branch, never on every
-// PR, with no secret and no environment, inside the 25-minute limit.
+// its own job, with no secret and no environment, inside the 25-minute limit. It is a required check on
+// main, and GitHub counts a skipped required check as passed (M3A-REV-17): so it runs whenever this workflow
+// runs, but for a push to main.
 describe('e2e-local job (d1 §7.1, DC-D9)', () => {
   const job = (d) => d.jobs[E2E_JOB];
   const step = (d, re) => job(d).steps.find((s) => re.test(s.run ?? s.uses ?? ''));
@@ -2336,37 +2339,46 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
 
   it('pins the job id, the condition, the time limit and the artifact paths', () => {
     expect(E2E_JOB).toBe('e2e-local');
-    expect(E2E_IF).toBe(
-      // Same-repository head (security review 2026-10-17, Info): a fork's own d1/x branch cannot
-      // opt into the 25-minute job.
-      "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/') && github.event.pull_request.head.repo.full_name == github.repository",
-    );
+    expect(E2E_IF).toBe("github.event_name != 'push' || github.ref != 'refs/heads/main'");
     expect(E2E_MAX_MINUTES).toBe(25);
-    expect([...E2E_ARTIFACT_PATHS]).toEqual(['e2e/playwright-report', 'e2e/test-results']);
+    expect([...E2E_ARTIFACT_PATHS]).toEqual(['e2e/checked-reports']);
+    expect(E2E_ARTIFACT_PATHS).toEqual([CHECKED_DIR]);
+    expect(step(doc(), /upload-artifact/).with.path).toBe(CHECKED_DIR);
     expect(job(doc()).if).toBe(E2E_IF);
     expect(check(() => {})).toBe('');
   });
 
   it.each([
     ['no if', (j) => delete j.if],
-    ['every pull request', (j) => (j.if = "github.event_name == 'pull_request'")],
     [
-      'dispatch without run_e2e',
+      'not on a dispatch that turned run_e2e off: it would add a skipped check to the same commit',
       (j) =>
         (j.if =
-          "github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/')"),
+          "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
     ],
     [
-      'a pull request from any branch',
+      'only pull requests: the push of the same commit would add a skipped check',
       (j) =>
         (j.if =
-          "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request'"),
+          "github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
     ],
     [
-      'a d1/** pull request from a fork',
+      'only some branches: a skipped required check counts as passed',
       (j) =>
         (j.if =
           "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/')"),
+    ],
+    [
+      'only pull requests to main: a changed base starts no new run',
+      (j) =>
+        (j.if =
+          "github.event_name == 'pull_request' && github.base_ref == 'main' || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
+    ],
+    [
+      'not for forks: their pull request would pass without it',
+      (j) =>
+        (j.if =
+          "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
     ],
     ['always()', (j) => (j.if = 'always()')],
   ])('rejects %s', (_label, edit) => {
@@ -2427,15 +2439,85 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
   it.each([
     ['30 days', (w) => (w['retention-days'] = 30)],
     ['no retention', (w) => delete w['retention-days']],
-    ['a path outside e2e/', (w) => (w.path = 'e2e/playwright-report\n.\n')],
+    ['a path outside e2e/', (w) => (w.path = 'e2e/checked-reports\n.\n')],
+    ['the reports before the check (D1-SEC-3)', (w) => (w.path = 'e2e/test-results')],
+    [
+      'the reports beside the checked ones',
+      (w) => (w.path = 'e2e/checked-reports\ne2e/playwright-report\n'),
+    ],
     ['the browser cache', (w) => (w.path = '~/.cache/ms-playwright')],
     ['the whole e2e folder', (w) => (w.path = 'e2e')],
     ['no path', (w) => delete w.path],
   ])('keeps the uploaded artifact small and synthetic: rejects %s', (_label, edit) => {
     expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
-      /e2e-local artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
+      /e2e-local artifacts must be only e2e\/checked-reports, kept at most 7 days/,
     );
   });
+
+  // D1-SEC-3: the raw reports lie on the runner beside the checked ones, so no other step may take them anywhere.
+  describe.each([E2E_JOB, E2E_M2_BULK_JOB, E2E_M3A_CHAOS_JOB])(
+    '%s: its steps are pinned',
+    (name) => {
+      const steps = (d) => d.jobs[name].steps;
+      const find = (d, re) => steps(d).find((s) => re.test(s.run ?? s.uses ?? ''));
+      const SHA = '1'.repeat(40);
+
+      it.each([
+        ['a copy into the uploaded folder', { run: 'cp -r e2e/test-results e2e/checked-reports' }],
+        ['an upload by hand', { run: 'curl -T e2e/test-results/a.md https://example.test' }],
+        ['a script', { run: 'node scripts/other.mjs' }],
+        ['another action', { uses: `actions/upload-pages-artifact@${SHA}`, with: { path: 'e2e' } }],
+        ['another action of ours', { uses: './.github/actions/other' }],
+        [
+          'a cache of the raw reports',
+          { uses: `actions/cache@${SHA}`, with: { path: 'e2e/test-results', key: 'x' } },
+        ],
+        [
+          'only the saving half of the cache',
+          { uses: `actions/cache/save@${SHA}`, with: { path: '~/.cache/ms-playwright', key: 'x' } },
+        ],
+        [
+          'a second upload',
+          {
+            uses: `actions/upload-artifact@${SHA}`,
+            if: 'always()',
+            with: { name: 'b', path: 'e2e/checked-reports', 'retention-days': 7 },
+          },
+        ],
+      ])('refuses %s', (_label, extra) => {
+        expect(check((d) => steps(d).push(extra))).toMatch(new RegExp(`${name} may only run its`));
+      });
+
+      it.each([
+        ['more in the browser cache', (d) => (find(d, /cache@/).with.path += '\ne2e/test-results')],
+        [
+          'an env on the stack step',
+          (d) => (find(d, /e2e-local/).env = { NODE_OPTIONS: '-r ./x' }),
+        ],
+        ['a shell of its own', (d) => (find(d, /e2e-local/).shell = 'tee e2e/x {0}')],
+        ['a working-directory', (d) => (find(d, /install/)['working-directory'] = 'e2e')],
+        [
+          'a failure that does not count',
+          (d) => (find(d, /e2e-local/)['continue-on-error'] = true),
+        ],
+        ['an if on another step', (d) => (find(d, /cache@/).if = 'always()')],
+        ['the upload before the stack', (d) => steps(d).unshift(steps(d).pop())],
+        ['the upload only after success', (d) => delete find(d, /upload-artifact/).if],
+        [
+          'hidden files in the upload',
+          (d) => (find(d, /upload-artifact/).with['include-hidden-files'] = true),
+        ],
+      ])('refuses %s', (_label, edit) => {
+        expect(check(edit)).toMatch(new RegExp(`${name} may only run its`));
+      });
+
+      it.each(['env', 'defaults', 'outputs', 'strategy'])('refuses %s: on the job', (key) => {
+        expect(check((d) => (d.jobs[name][key] = { a: 'b' }))).toMatch(
+          new RegExp(`${name} may not set ${key}:`),
+        );
+      });
+    },
+  );
 
   it.each([
     ['no inputs', (d) => (d.on.workflow_dispatch = null)],
@@ -2444,6 +2526,22 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
       (d) => (d.on.workflow_dispatch.inputs.ref = { type: 'string', default: 'main' }),
     ],
     ['run_e2e as a string', (d) => (d.on.workflow_dispatch.inputs.run_e2e.type = 'string')],
+    [
+      'no run_e2e_staging: e2e-staging would never run, or run without being asked',
+      (d) => delete d.on.workflow_dispatch.inputs.run_e2e_staging,
+    ],
+    [
+      'run_e2e_staging on by default (R-41)',
+      (d) => (d.on.workflow_dispatch.inputs.run_e2e_staging.default = true),
+    ],
+    [
+      'run_e2e_staging as a string: "false" would count as yes',
+      (d) => (d.on.workflow_dispatch.inputs.run_e2e_staging.type = 'string'),
+    ],
+    [
+      'run_e2e_staging without its warning (R-41)',
+      (d) => (d.on.workflow_dispatch.inputs.run_e2e_staging.description = 'Run e2e-staging'),
+    ],
     ['run_e2e off by default', (d) => (d.on.workflow_dispatch.inputs.run_e2e.default = false)],
     [
       'run_m2_bulk on by default',
@@ -2459,9 +2557,12 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
       (d) => (d.on.workflow_dispatch.inputs.run_m3a_chaos.type = 'string'),
     ],
     ['no run_m3a_chaos', (d) => delete d.on.workflow_dispatch.inputs.run_m3a_chaos],
-  ])('requires the three dispatch inputs: rejects %s', (_label, edit) => {
+  ])('requires the four dispatch inputs: rejects %s', (_label, edit) => {
+    expect(E2E_STAGING_WARNING).toBe(
+      'Do not run on staging before the report check covers this job (M8 register R-41).',
+    );
     expect(check(edit)).toMatch(
-      /workflow_dispatch must declare exactly three inputs, run_e2e \(type: boolean, default: true\), run_m2_bulk \(type: boolean, default: false\) and run_m3a_chaos \(type: boolean, default: false\)/,
+      /workflow_dispatch must declare exactly four inputs, run_e2e \(type: boolean, default: true\), run_e2e_staging \(type: boolean, default: false\), run_m2_bulk \(type: boolean, default: false\) and run_m3a_chaos \(type: boolean, default: false\)/,
     );
   });
 });
@@ -2552,7 +2653,7 @@ describe('e2e-m2-bulk job (M2 R5-28)', () => {
     ['the whole e2e folder', (w) => (w.path = 'e2e')],
   ])('keeps the uploaded artifact small and synthetic: rejects %s', (_label, edit) => {
     expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
-      /e2e-m2-bulk artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
+      /e2e-m2-bulk artifacts must be only e2e\/checked-reports, kept at most 7 days/,
     );
   });
 });
@@ -2652,7 +2753,7 @@ describe('e2e-m3a-chaos job (M3a A-25)', () => {
     ['the whole e2e folder', (w) => (w.path = 'e2e')],
   ])('keeps the uploaded artifact small and synthetic: rejects %s', (_label, edit) => {
     expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
-      /e2e-m3a-chaos artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
+      /e2e-m3a-chaos artifacts must be only e2e\/checked-reports, kept at most 7 days/,
     );
   });
 
@@ -2662,7 +2763,7 @@ describe('e2e-m3a-chaos job (M3a A-25)', () => {
         for (const id of ['e2e-local', 'e2e-m2-bulk', 'e2e-staging']) delete d.jobs[id];
         d.on.workflow_dispatch = null;
       }),
-    ).toMatch(/workflow_dispatch must declare exactly three inputs/);
+    ).toMatch(/workflow_dispatch must declare exactly four inputs/);
   });
 });
 
@@ -2696,9 +2797,9 @@ describe('e2e-staging job (d1 §7.1, AT-D1, AT-D20)', () => {
 
   it('pins the job id, the condition, the commands, the env contract and the artifact', () => {
     expect(E2E_STAGING_JOB).toBe('e2e-staging');
-    // The dispatch half of DEPLOY_IF, with run_e2e: never a push, never a pull request.
+    // The dispatch half of DEPLOY_IF, with run_e2e and run_e2e_staging: never a push, never a pull request.
     expect(E2E_STAGING_IF).toBe(
-      "github.event_name == 'workflow_dispatch' && inputs.run_e2e && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'",
+      "github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'",
     );
     expect(E2E_STAGING_MAX_MINUTES).toBe(25);
     expect(E2E_STAGING_PREFLIGHT_CMD).toBe('pnpm e2e:staging:preflight');
@@ -2766,22 +2867,30 @@ describe('e2e-staging job (d1 §7.1, AT-D1, AT-D20)', () => {
           "github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'"),
     ],
     [
+      'a dispatch without run_e2e_staging (R-41)',
+      (j) => (j.if = E2E_STAGING_IF.replace('inputs.run_e2e_staging && ', '')),
+    ],
+    [
+      'a dispatch with either of the two inputs',
+      (j) => (j.if = E2E_STAGING_IF.replace('run_e2e && inputs', 'run_e2e || inputs')),
+    ],
+    [
       'a dispatch from any branch',
       (j) =>
         (j.if =
-          "github.event_name == 'workflow_dispatch' && inputs.run_e2e && github.repository == 'TraceHiring/TraceHiring'"),
+          "github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging && github.repository == 'TraceHiring/TraceHiring'"),
     ],
     [
       'a dispatch from main',
       (j) =>
         (j.if =
-          "github.event_name == 'workflow_dispatch' && inputs.run_e2e && (startsWith(github.ref, 'refs/heads/d1/') || github.ref == 'refs/heads/main') && github.repository == 'TraceHiring/TraceHiring'"),
+          "github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging && (startsWith(github.ref, 'refs/heads/d1/') || github.ref == 'refs/heads/main') && github.repository == 'TraceHiring/TraceHiring'"),
     ],
     [
       'any repository',
       (j) =>
         (j.if =
-          "github.event_name == 'workflow_dispatch' && inputs.run_e2e && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/'))"),
+          "github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/'))"),
     ],
     ['the e2e-local condition (pull requests)', (j) => (j.if = E2E_IF)],
   ])('rejects %s', (_label, edit) => {
@@ -3113,7 +3222,7 @@ describe('e2e-staging job (d1 §7.1, AT-D1, AT-D20)', () => {
           delete d.jobs['e2e-local'];
           d.on.workflow_dispatch = null;
         }),
-      ).toMatch(/workflow_dispatch must declare exactly three inputs, run_e2e/);
+      ).toMatch(/workflow_dispatch must declare exactly four inputs, run_e2e/);
     });
 
     // Security review SEC-W6-3: the browser cache is exactly e2e-local's (same path, same key), once.
@@ -3202,6 +3311,7 @@ describe('the real ci.yml deploy chain (d1 §7.1)', () => {
     expect(e2e.steps.some((s) => s.run === 'node scripts/e2e-local.mjs --ci')).toBe(true);
     expect(real.on.workflow_dispatch.inputs).toEqual({
       run_e2e: expect.objectContaining({ type: 'boolean', default: true }),
+      run_e2e_staging: expect.objectContaining({ type: 'boolean', default: false }),
       run_m2_bulk: expect.objectContaining({ type: 'boolean', default: false }),
       run_m3a_chaos: expect.objectContaining({ type: 'boolean', default: false }),
     });

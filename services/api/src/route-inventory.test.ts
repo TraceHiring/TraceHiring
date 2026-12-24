@@ -91,6 +91,11 @@ const ALLOWED = [
   'POST /v1/orgs/:p/drives/:p/invitations/:p/revoke',
   'POST /v1/orgs/:p/drives/:p/revoke-not-started',
   'POST /webhooks/ses',
+  // M3b D2 (spec m3b §7.1).
+  'GET /v1/orgs/:p/workspaces/:p/extra-time-requests',
+  'PUT /v1/orgs/:p/extra-time-requests/:p/grant',
+  'GET /v1/orgs/:p/policies',
+  'PUT /v1/orgs/:p/policies',
 ].sort();
 
 const FORBIDDEN = /reject|decision|decide|confirm|overturn|appeal|notice|shortlist/i;

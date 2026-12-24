@@ -1,0 +1,34 @@
+{
+  "id": "practice-v1",
+  "items": [
+    {
+      "kind": "mcq",
+      "prompt": {
+        "en": "A shop opens at 9:30 in the morning and closes 8 hours later. When does it close?",
+        "hi": "एक दुकान सुबह 9:30 बजे खुलती है और 8 घंटे बाद बंद होती है। वह कब बंद होती है?"
+      },
+      "options": [
+        { "id": "a", "label": { "en": "4:30 in the afternoon", "hi": "शाम 4:30 बजे" } },
+        { "id": "b", "label": { "en": "5:30 in the evening", "hi": "शाम 5:30 बजे" } },
+        { "id": "c", "label": { "en": "6:30 in the evening", "hi": "शाम 6:30 बजे" } }
+      ]
+    },
+    {
+      "kind": "written",
+      "prompt": {
+        "en": "Write two or three sentences about how you travel to a place you have never been to before.",
+        "hi": "दो या तीन वाक्यों में लिखें कि आप किसी ऐसी जगह कैसे जाते हैं जहाँ आप पहले कभी नहीं गए।"
+      },
+      "maxChars": 500
+    },
+    {
+      "kind": "voice",
+      "prompt": {
+        "en": "Explain to a friend how to make tea.",
+        "hi": "किसी दोस्त को समझाएँ कि चाय कैसे बनाते हैं।"
+      },
+      "prepSeconds": 20,
+      "maxAnswerSeconds": 60
+    }
+  ]
+}

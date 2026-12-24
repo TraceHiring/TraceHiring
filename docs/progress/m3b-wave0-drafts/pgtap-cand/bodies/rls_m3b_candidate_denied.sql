@@ -1,0 +1,25 @@
+-- rls_m3b_candidate_denied (spec specs/m3b-candidate-experience.md §12 row rls_m3b_candidate_denied; §5.4; I-M3b-2, rule 5): what trace_candidate may do with the new tables, statement by statement, and nothing beyond. Synthetic data.
+select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.cready('a1', 'ta');
+select pg_temp.cready('a2', 'ta');
+select is(pg_temp.c('a2', pg_temp.decl('a2')) || ' ' || pg_temp.c('a2', pg_temp.xt('a2', 25, 'auto')), 'OK 1 OK 1', 'fixture: another candidate has rows');
+select is((select string_agg(t || ' ' || coalesce(pg_temp.privs(t, 'trace_candidate'), '-'), ' / ' order by t) from unnest(array['public.org_policies', 'public.org_policy_versions', 'public.accommodations', 'public.extra_time_requests', 'public.withdrawal_requests', 'private.extra_time_reminder_sends']) as t), 'private.extra_time_reminder_sends - / public.accommodations INSERT(declaration_id,id,invitation_id,key_version,org_id,payload_ct) / public.extra_time_requests INSERT(choice,id,invitation_id,org_id,requested_pct) SELECT(choice,decided_at,decision_due_at,granted_pct,id,invitation_id,org_id,policy_max_pct,requested_at,requested_pct,status) UPDATE(choice) / public.org_policies - / public.org_policy_versions - / public.withdrawal_requests INSERT(id,invitation_id,org_id) SELECT(id,invitation_id,org_id,requested_at,stage,status)', 'grants: the exact boundary of the new tables');
+-- open_(typ): every whole-table statement that does not end in a permission error under the claims of a1.
+create function pg_temp.open_(p_typ text) returns text language plpgsql as $f$
+declare v_t text; v_s text; v_open text := '';
+begin
+  foreach v_t in array array['public.org_policies', 'public.org_policy_versions', 'public.accommodations', 'public.extra_time_requests', 'public.withdrawal_requests', 'private.extra_time_reminder_sends'] loop
+    foreach v_s in array array['select * from %s', 'delete from %s', 'truncate %s', 'update %s set org_id = null', 'lock table %s in share mode'] loop
+      if pg_temp.c('a1', format(v_s, v_t), p_typ) not like '42501 permission denied%' then
+        v_open := v_open || ' ' || format(v_s, v_t);
+      end if;
+    end loop;
+  end loop;
+  return v_open;
+end
+$f$;
+select is(pg_temp.open_('lobby') || pg_temp.open_('session') || pg_temp.open_('portal') || pg_temp.open_('x'), '', 'no whole-row read, delete, truncate, scope change or lock, under any typ');
+select is((select string_agg(distinct left(pg_temp.c('a1', s, t), 23), ' ; ') from unnest(array['lobby', 'session', 'portal']) as t cross join unnest(array['select declaration_id from public.accommodations', 'select key_version from public.accommodations', 'select decided_by from public.extra_time_requests', 'select workspace_id from public.extra_time_requests', 'select reminded_at from public.extra_time_requests', 'select candidate_id from public.withdrawal_requests', 'select grievance_contact from public.org_policies', 'update public.extra_time_requests set granted_pct = 100', 'update public.extra_time_requests set status = ''approved''', 'update public.extra_time_requests set policy_max_pct = 25', 'update public.extra_time_requests set decision_due_at = now()', 'update public.withdrawal_requests set status = ''done''', 'insert into public.extra_time_requests (granted_pct) values (100)', 'insert into public.withdrawal_requests (stage) values (''lobby'')', 'insert into public.org_policies (org_id) values (null)', 'select org_policies_version from public.consents', 'select renderer from public.consents', 'update public.invitations set status = ''withdrawn''']) as s), '42501 permission denied', 'nor any column outside the grants');
+select is((select string_agg(pg_temp.c('a1', 'select id from public.extra_time_requests', t) || ' ' || pg_temp.c('a1', 'select id from public.withdrawal_requests', t) || ' ' || pg_temp.c('a1', 'update public.extra_time_requests set choice = ''start_now''', t), ' / ') from unnest(array['lobby', 'session', 'portal']) as t), 'OK 0 OK 0 OK 0 / OK 0 OK 0 OK 0 / OK 0 OK 0 OK 0', 'rule 5: another candidate''s rows are invisible');
+select is((select string_agg(left(pg_temp.c('a1', s), 5), ' ') from unnest(array[pg_temp.decl('a2'), pg_temp.xt('a2', 50, 'ask'), pg_temp.wreq('a2'), pg_temp.wcons('a2')]) as s), '42501 42501 42501 42501', 'rule 5: nor can anything be written for them');
+select is((select string_agg(distinct left(pg_temp.c('a1', s), 23), ' ; ') from unnest(array['select private.extra_time_sla(1)', 'select private.extra_time_reminders(1)', 'select private.extra_time_reminder_result(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), true)', 'select private.extra_time_recipients(gen_random_uuid(), gen_random_uuid())', 'select private.reschedule_for_extra_time(gen_random_uuid(), gen_random_uuid(), gen_random_uuid())', 'select private.cand_invitation(gen_random_uuid(), gen_random_uuid(), ''{lobby}'')', 'select private.seed_org(gen_random_uuid())', 'select private.message_template(''invite'', ''email'', ''en'')']) as s), '42501 permission denied', 'functions: none of the new ones but cand_status');

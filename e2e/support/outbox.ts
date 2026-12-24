@@ -8,7 +8,7 @@ export interface OutboxEntry {
   id: string;
   createdAt: string;
   // Messaging v2 purposes (M2 R5-22), hand-typed from OutboxListResponse; contracts-d1.test.ts pins the copy.
-  kind: 'invite' | 'otp' | 'reminder' | 'reschedule';
+  kind: 'invite' | 'otp' | 'reminder' | 'reschedule' | 'extra_time' | 'extra_time_reminder';
   candidateLabel: string;
   bodyText: string;
 }

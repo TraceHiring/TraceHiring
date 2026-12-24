@@ -2,7 +2,7 @@
 // global allowlist regex is anchored (S1.4 N10-N13 security re-review). Real gitleaks, required on every
 // machine and in CI; these tests fail, never skip, if it is missing.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomInt } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -169,6 +169,188 @@ describe('real gitleaks with the repository config (run at the repository root)'
         `${NAME}:\`${kept(() => `${['sb', 'publishable', body(24)].join('_')}.${body(16)}`)}\``,
       ),
     ).toContain('generic-api-key');
+  });
+
+  // Audit A-024 (A-AUD-22): the shapes of the project's own most valuable secrets. Every value is made here, at run time.
+  const digit = (make) => {
+    for (;;) {
+      const s = make();
+      if (/[0-9]/.test(s)) return s;
+    }
+  };
+  const password = () => digit(() => randomAlnum(20));
+  const base64 = () => digit(() => randomBytes(32).toString('base64'));
+  const url = (pw, { scheme = 'postgresql', user = 'postgres', host = 'db.example.test' } = {}) =>
+    `${scheme}://${user}:${pw}@${host}:5432/postgres`;
+  const jwk = (type, options) =>
+    generateKeyPairSync(type, options).privateKey.export({ format: 'jwk' });
+  const ec = () => jwk('ec', { namedCurve: 'P-256' });
+  const literal = (key) =>
+    `{ ${Object.entries(key)
+      .map(([k, v]) => `${k}: '${v}'`)
+      .join(', ')} }`;
+
+  it.each([
+    ['a pooler URL in an env line', () => `X=${url(password(), { user: 'postgres.abcdefgh' })}`],
+    ['the short scheme, in code', () => `connect('${url(password(), { scheme: 'postgres' })}')`],
+    ['a percent-encoded password', () => url(`${randomAlnum(8)}%40%2F${randomAlnum(4)}`)],
+    ['a short password', () => url(digit(() => randomAlnum(6)))],
+    ['another password on this computer', () => url(password(), { host: '127.0.0.1' })],
+    ['the local default password elsewhere', () => url('postgres')],
+    ['a placeholder with something behind it', () => url(`\${PW}${randomAlnum(8)}`)],
+  ])('postgres-url-password: %s', (_name, line) => {
+    expect(rules(line())).toContain('postgres-url-password');
+  });
+
+  it.each([
+    ['JSON', () => JSON.stringify(ec())],
+    ['JSON over several lines', () => JSON.stringify(ec(), null, 2)],
+    ['JSON inside a string', () => JSON.stringify({ key: JSON.stringify(ec()) })],
+    ['an env line', () => `KEY='${JSON.stringify(ec())}'`],
+    ['an object literal', () => `const key = ${literal(ec())};`],
+    ['an Ed25519 key', () => JSON.stringify(jwk('ed25519'))],
+    ['an RSA key', () => JSON.stringify(jwk('rsa', { modulusLength: 2048 }))],
+  ])('private-jwk: %s', (_name, line) => {
+    expect(rules(line())).toContain('private-jwk');
+  });
+
+  it.each([
+    ['a pepper in an env line', () => `MEMBER_INVITE_PEPPER=${base64()}`],
+    [
+      'a pepper in hex, in JSON',
+      () => `{"MEMBER_INVITE_PEPPER":"${randomBytes(32).toString('hex')}"}`,
+    ],
+    ['a key-encryption key in code', () => `KEY_MANAGER_DEV_KEK: '${base64()}',`],
+    ['a name with a version, in YAML', () => `dev_kek_v2: ${base64()}`],
+    [
+      'a database URL without a scheme',
+      () => ['API_DB_URL', `api_login:${password()}@db.example.test/db`].join('='),
+    ],
+    [
+      'a database URL of another scheme',
+      () => `JOBS_DB_URL="${url(password(), { scheme: 'pg' })}"`,
+    ],
+  ])('trace-named-secret: %s', (_name, line) => {
+    expect(rules(line())).toContain('trace-named-secret');
+  });
+
+  // A-AUD-22 review: a short pepper can be random and hold no digit, so "no digit" is no sign of a name. Every value here
+  // is letters only, in every length from the rule's 16 characters up.
+  const letters = (alphabet, n) =>
+    Array.from({ length: n }, () => alphabet[randomInt(alphabet.length)]).join('');
+  const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+  const UPPER = LOWER.toUpperCase();
+  const words = (n, sep) => Array.from({ length: n }, () => letters(LOWER, 5)).join(sep);
+  const capital = (w) => `${w[0].toUpperCase()}${w.slice(1)}`;
+
+  it.each([
+    ['mixed case', (n) => letters(LOWER + UPPER, n)],
+    ['lower case', (n) => letters(LOWER, n)],
+    ['upper case', (n) => letters(UPPER, n)],
+    [
+      'base64url with a _ and a -',
+      (n) => `${letters(LOWER + UPPER, n - 6)}_${letters(UPPER, 2)}-ab`,
+    ],
+  ])(
+    'trace-named-secret: a pepper of letters only, %s, 16 to 24 and 32 characters',
+    (_name, make) => {
+      const lengths = [16, 17, 18, 19, 20, 21, 22, 23, 24, 32];
+      const lines = lengths.map((n) => `MEMBER_INVITE_PEPPER=${make(n)}`);
+      expect(rules(lines.join('\n')).filter((id) => id === 'trace-named-secret')).toHaveLength(
+        lengths.length,
+      );
+    },
+  );
+
+  it.each([
+    ['words joined by _', () => `MEMBER_INVITE_PEPPER=${words(4, '_')}`],
+    ['words joined by -', () => `MEMBER_INVITE_PEPPER=${words(4, '-')}`],
+    [
+      'words in camelCase',
+      () => `dev_kek: '${letters(LOWER, 5)}${capital(words(1))}${capital(words(1))}Ab'`,
+    ],
+    [
+      'its own name with a random tail',
+      () => `PEPPER=member_invite_pepper_${letters(LOWER + UPPER, 20)}Aa`,
+    ],
+    ['its own name with a random word', () => `PEPPER=member_invite_pepper_${letters(LOWER, 16)}`],
+    ['the type name with a random tail', () => `PEPPER=SecretsStoreSecret${letters(LOWER, 8)}`],
+    [
+      'a database password of letters only',
+      () => ['API_DB_URL', `api_login:${letters(LOWER, 20)}@db.example.test/db`].join('='),
+    ],
+  ])('trace-named-secret: a passphrase or a near miss of an allowed name: %s', (_name, line) => {
+    expect(rules(line())).toContain('trace-named-secret');
+  });
+
+  // Where else a value stands beside such a name (security review of the M3b fix round).
+  it.each([
+    ['the argument of a function named so', (v) => `usePepper('${v}');`],
+    ['the argument, on a line of its own', (v) => `const key = importDevKek(\n  "${v}",\n);`],
+    ['the argument after the name', (v) => `vi.stubEnv('MEMBER_INVITE_PEPPER', '${v}');`],
+    ['a typed constant', (v) => `const MEMBER_INVITE_PEPPER: string = '${v}';`],
+    ['a typed constant with a longer type', (v) => `let devKek: Readonly<string> | null = "${v}";`],
+    ['a YAML name and value', (v) => `- name: MEMBER_INVITE_PEPPER\n  value: ${v}`],
+    ['the same in quotes', (v) => `- name: "MEMBER_INVITE_PEPPER"\n  value: "${v}"`],
+    ['the same as JSON', (v) => JSON.stringify([{ name: 'KEY_MANAGER_DEV_KEK', value: v }])],
+    [
+      'the same as JSON over lines',
+      (v) => JSON.stringify([{ name: 'DEV_KEK', value: v }], null, 2),
+    ],
+  ])('trace-named-secret: %s', (_name, line) => {
+    expect(rules(line(base64()))).toContain('trace-named-secret');
+    expect(rules(line(letters(LOWER, 20)))).toContain('trace-named-secret');
+  });
+
+  it.each([
+    ['alter role', (v) => `alter role api_login password '${v}';`],
+    ['create role', (v) => `CREATE ROLE api_login LOGIN NOINHERIT PASSWORD '${v}';`],
+    ['with encrypted', (v) => `alter user postgres with encrypted password '${v}'`],
+    ['in a string of code', (v) => `sql: "create user x login password '${v}'"`],
+  ])('sql-role-password: %s', (_name, line) => {
+    expect(rules(line(password()))).toContain('sql-role-password');
+    expect(rules(line(letters(LOWER, 12)))).toContain('sql-role-password');
+  });
+
+  it('a list of names is no excuse for a value: only a name in the list form passes', () => {
+    const words = `${letters(UPPER, 6)}_${letters(UPPER, 6)}_${letters(UPPER, 6)}`;
+    expect(rules(`MEMBER_INVITE_PEPPER=${words}`)).toContain('trace-named-secret');
+    expect(rules(`usePepper('${words}')`)).toContain('trace-named-secret');
+    expect(rules(`stub('DEV_KEK', '${words.toLowerCase()}')`)).toContain('trace-named-secret');
+    expect(rules(`stub('DEV_KEK', '${letters(UPPER, 20)}')`)).toContain('trace-named-secret');
+  });
+
+  it('the three rules and the one for roles pass placeholders, the local default, public keys and code', () => {
+    const lines = [
+      url('${DB_PASSWORD}'),
+      url('<password>', { user: 'postgres.<ref>' }),
+      url('password', { user: 'user' }),
+      url('postgres', { host: '127.0.0.1' }),
+      `JOBS_TEST_DB_URL="${url('scratch', { host: '127.0.0.1' })}"`,
+      'postgresql://db.example.test:5432/postgres',
+      JSON.stringify(
+        generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' }),
+      ),
+      'const pepper = await env.MEMBER_INVITE_PEPPER.get();',
+      'MEMBER_INVITE_PEPPER: SecretsStoreSecret;',
+      // The secret's own name as the value: the error codes of the repo, a constant, a variable.
+      "if (pepper === '') return { pepper: 'member_invite_pepper_empty' };",
+      "const MEMBER_INVITE_PEPPER = 'member_invite_pepper_unavailable';",
+      'const names = { pepper: MEMBER_INVITE_PEPPER, kek: KEY_MANAGER_DEV_KEK };',
+      'const values = { pepper: memberInvitePepper, kek: localDevKekValue };',
+      `API_DB_URL=${url('password', { user: 'user' })}`,
+      'const pepper: SecretsStoreSecret = env.MEMBER_INVITE_PEPPER;',
+      "const MEMBER_INVITE_PEPPER: string = 'member_invite_pepper_empty';",
+      "stub('MEMBER_INVITE_PEPPER', 'member_invite_pepper_unavailable');",
+      "const NAMES = ['MEMBER_INVITE_PEPPER', 'SUPABASE_SECRET_KEY_JOBS', 'KEY_MANAGER_DEV_KEK'];",
+      '- name: MEMBER_INVITE_PEPPER\n  value: ${{ secrets.MEMBER_INVITE_PEPPER }}',
+      "`create role ${login} login noinherit password '${pw}';`",
+      "alter role api_login password '<password>';",
+      'alter role api_login password null;',
+      "const kek = randomBytes(32).toString('base64');",
+      'SUPABASE_STAGING_DB_URL: ${{ secrets.SUPABASE_STAGING_DB_URL }}',
+    ];
+    expect(rules(lines.join('\n'))).toEqual([]);
   });
 
   it.each(upstreamAllowlistVictims().map((v) => [v.label, v]))('finds %s', (_label, v) => {

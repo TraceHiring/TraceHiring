@@ -186,6 +186,12 @@ const PARAM_CASES: ParamCase[] = [
     binds: { org_id: ORG, id: INV },
   },
   {
+    name: 'SQL.lockedInvitation',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.lockedInvitation(INV)),
+    binds: { org_id: ORG, id: INV },
+  },
+  {
     name: 'SQL.testVersion',
     org: ORG,
     run: (db) => inOrg(db, (s) => s.testVersion(TV)),
@@ -207,6 +213,12 @@ const PARAM_CASES: ParamCase[] = [
     name: 'SQL.consent',
     org: ORG,
     run: (db) => inOrg(db, (s) => s.consent(INV)),
+    binds: { org_id: ORG, invitation_id: INV },
+  },
+  {
+    name: 'SQL.withdrawn',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.withdrawn(INV)),
     binds: { org_id: ORG, invitation_id: INV },
   },
   {
@@ -265,6 +277,28 @@ const PARAM_CASES: ParamCase[] = [
       'private.self_reschedule#1': ORG,
       'private.self_reschedule#2': INV,
       'private.self_reschedule#3': SLOT,
+    },
+  },
+  {
+    name: 'SQL.extraTime',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.extraTime(INV)),
+    binds: { org_id: ORG, invitation_id: INV },
+  },
+  {
+    name: 'SQL.support',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.support()),
+    binds: { org_id: ORG },
+  },
+  {
+    name: 'SQL.extraTimeReschedule',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.extraTimeReschedule(INV, SLOT)),
+    binds: {
+      'private.reschedule_for_extra_time#1': ORG,
+      'private.reschedule_for_extra_time#2': INV,
+      'private.reschedule_for_extra_time#3': SLOT,
     },
   },
   {

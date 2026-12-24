@@ -1,5 +1,6 @@
 // GET /v1/orgs/:orgId/reports/:reportId -> ReportMetaResponse (spec §6.2, L-19): metadata and versions only, from
-// reports, sessions, invitations (label), consents (hash prefix), tests, test_versions and quality_cards (versions).
+// reports, sessions, invitations (label), consents (hash prefix), tests, test_versions, quality_cards (versions) and
+// withdrawal_requests (the time only, M3b W1-12; RLS shows it to staff).
 // Never from an integrity card or timeline, so nothing about a below-cutoff candidate leaks; no card field, no
 // score, no band. Any row the caller cannot see is 404.
 import type { ReportMetaResponse } from '@trace/shared/contracts/d1';
@@ -16,6 +17,8 @@ import {
   SESSION_META_COLUMNS,
   TestName,
   TestVersionNo,
+  Withdrawal,
+  WITHDRAWAL_COLUMNS,
 } from './rows.js';
 
 /** The receipt reference shown in the header: its first 8 characters (the whole D1 reference). */
@@ -42,7 +45,7 @@ export const loadReportMeta = async (
     select: SESSION_META_COLUMNS,
     id: eq(report.session_id),
   });
-  const [invitation, consent, version, test, quality] = await Promise.all([
+  const [invitation, consent, version, test, quality, withdrawal] = await Promise.all([
     read.one(InvitationLabel, 'invitations', {
       select: INVITATION_LABEL_COLUMNS,
       id: eq(session.invitation_id),
@@ -60,6 +63,10 @@ export const loadReportMeta = async (
           id: eq(report.quality_card_id),
           session_id: eq(session.id),
         }),
+    read.maybe(Withdrawal, 'withdrawal_requests', {
+      select: WITHDRAWAL_COLUMNS,
+      invitation_id: eq(session.invitation_id),
+    }),
   ]);
   return {
     report: {
@@ -69,6 +76,7 @@ export const loadReportMeta = async (
       testVersion: version.version_no,
       // A report row exists only after the submit mirror, so submitted_at is set; null is a broken invariant.
       submittedAt: session.submitted_at ?? orgFail('unavailable'),
+      withdrawnAt: withdrawal?.requested_at ?? null,
       receiptRefPrefix: session.receipt_ref.slice(0, RECEIPT_PREFIX_LENGTH),
       noticeHashPrefix: consent.rendered_sha256.slice(0, NOTICE_HASH_PREFIX_LENGTH),
     },

@@ -15,6 +15,7 @@ import { mountLobbyRoutes } from './routes-lobby.js';
 import { mountPhotoRoute } from './routes-photo.js';
 import { mountPortalRoutes } from './routes-portal.js';
 import { mountSessionRoutes } from './routes-session.js';
+import { mountVoiceRoute } from './routes-voice.js';
 import { verifyKeysFor } from './token.js';
 
 const SERVICE = 'edge';
@@ -62,6 +63,7 @@ export const createApp = (deps: AppDeps = {}): Hono<{ Bindings: Env }> => {
   mountLobbyRoutes(app, routeDeps);
   mountPhotoRoute(app, routeDeps);
   mountSessionRoutes(app, routeDeps);
+  mountVoiceRoute(app, routeDeps);
   // M2 (R5-24): the portal routes, under /v1/* so noStore and candidateCors() apply.
   mountPortalRoutes(app, routeDeps);
 

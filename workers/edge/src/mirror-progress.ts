@@ -5,11 +5,12 @@
 import {
   SessionAuthorityMirror,
   SessionProgressMessage,
-  type SessionState,
+  type SessionStateV3,
 } from '@trace/shared/contracts/candidate';
 import type { ChainHead } from './session-chain-do.js';
 import type { Conn } from './session-connectivity.js';
 import { iso } from './session-evidence.js';
+import { extrasMirror, type Extras } from './session-extras.js';
 
 /** What the mirrors read from the session's meta. */
 export interface MirrorSource {
@@ -20,7 +21,7 @@ export interface MirrorSource {
   rulesetVersionId: string;
   consentId: string;
   receiptRef: string;
-  state: SessionState;
+  state: SessionStateV3;
   startedAt: number;
   deadlineAt: number;
   streamCount: number;
@@ -28,6 +29,7 @@ export interface MirrorSource {
   gseqHw: number;
   conn: Conn;
   chain: ChainHead;
+  extras?: Extras;
 }
 
 export type ProgressKind = 'start' | 'section' | 'suspend' | 'tail';
@@ -64,11 +66,26 @@ export const authorityOf = (source: MirrorSource): SessionAuthorityMirror => {
   });
 };
 
+/** The ids, pins and times every message names. */
+export const identityOf = (source: MirrorSource) => ({
+  sessionId: source.sessionId,
+  orgId: source.orgId,
+  invitationId: source.invitationId,
+  testVersionId: source.testVersionId,
+  rulesetVersionId: source.rulesetVersionId,
+  consentId: source.consentId,
+  receiptRef: source.receiptRef,
+  startedAt: iso(source.startedAt),
+  deadlineAt: iso(source.deadlineAt),
+});
+
 /** One progress message (`mirrorSeq` from the session's one counter). Throws for a finished session. */
 export const progressMessage = (
   source: MirrorSource,
   kind: ProgressKind,
   mirrorSeq: number,
+  /** What a suspended session's message adds. */
+  more: Partial<SessionProgressMessage> = {},
 ): SessionProgressMessage => {
   if (source.state !== 'in_progress' && source.state !== 'suspended_awaiting_reschedule') {
     throw new Error('progress_after_final');
@@ -78,16 +95,10 @@ export const progressMessage = (
     jobKind: 'session_progress',
     mirrorSeq,
     kind,
-    sessionId: source.sessionId,
-    orgId: source.orgId,
-    invitationId: source.invitationId,
-    testVersionId: source.testVersionId,
-    rulesetVersionId: source.rulesetVersionId,
-    consentId: source.consentId,
-    receiptRef: source.receiptRef,
+    ...identityOf(source),
     state: source.state,
-    startedAt: iso(source.startedAt),
-    deadlineAt: iso(source.deadlineAt),
     authority: authorityOf(source),
+    ...extrasMirror(source.extras),
+    ...more,
   });
 };

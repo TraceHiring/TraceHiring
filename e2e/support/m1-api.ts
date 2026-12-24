@@ -38,7 +38,7 @@ export interface DraftView {
     sections: {
       id: string;
       name: string;
-      format: 'mcq' | 'written';
+      format: 'mcq' | 'written' | 'voice';
       mode: 'inline' | 'pool';
       poolId?: string;
       drawCount?: number;
@@ -57,7 +57,7 @@ export const readDraft = async (c: M1Api, testId: string): Promise<DraftView> =>
 export interface PoolView {
   id: string;
   name: string;
-  format: 'mcq' | 'written';
+  format: 'mcq' | 'written' | 'voice';
   skillKey: string | null;
   itemCount: number;
   approvedCount: number;
@@ -88,8 +88,10 @@ export const addPoolItems = async (
 
 export interface BankNeed {
   skill: string;
-  format: 'mcq' | 'written';
+  format: 'mcq' | 'written' | 'voice';
   count: number;
+  /** Of voice items only; without them the api fills its defaults, 30 s and 90 s (M3b B-15). */
+  times?: { prepSeconds: number; maxAnswerSeconds: number };
 }
 
 /** Approved item version ids by `format:skill`. */
@@ -159,7 +161,9 @@ export const seedBank = async (
       const stem = `[synthetic] ${runTag} ${need.skill} item ${String(i).padStart(2, '0')}: ${
         need.format === 'mcq'
           ? 'which option is marked correct?'
-          : 'explain how a job avoids doing work twice.'
+          : need.format === 'voice'
+            ? 'tell the caller that the delivery is late.'
+            : 'explain how a job avoids doing work twice.'
       }`;
       rows.push(
         need.format === 'mcq'
@@ -172,7 +176,9 @@ export const seedBank = async (
               options: ['The marked option', 'A different option', 'Another different option'],
               correct: 'a',
             }
-          : { rowNo, format: 'written', skillKey: need.skill, difficulty: 0.5, stem, rubricKey },
+          : need.format === 'voice'
+            ? { rowNo, format: 'voice', skillKey: need.skill, difficulty: 0.5, stem, ...need.times }
+            : { rowNo, format: 'written', skillKey: need.skill, difficulty: 0.5, stem, rubricKey },
       );
       rowNo += 1;
     }

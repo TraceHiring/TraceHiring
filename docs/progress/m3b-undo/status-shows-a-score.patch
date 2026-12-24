@@ -1,0 +1,14 @@
+Must fail: m3b-status.spec.ts, 'after a submit': OUTCOME_WORDS on the status page (rules 1 and 5)
+
+diff --git a/apps/candidate/src/status/StatusPage.tsx b/apps/candidate/src/status/StatusPage.tsx
+index 1f16f7c6..dc1d634b 100644
+--- a/apps/candidate/src/status/StatusPage.tsx
++++ b/apps/candidate/src/status/StatusPage.tsx
+@@ -208,6 +208,7 @@ export default function StatusPage(props: StatusPageProps) {
+       <section key="facts" ref={page}>
+         <StepHeading>{t('status.title')}</StepHeading>
+         <StatusFacts status={status} />
++        <p>Score: 72</p>
+         <div className={ui.actions}>
+           {back}
+           {canWithdraw(status) ? (

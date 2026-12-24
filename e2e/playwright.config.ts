@@ -1,14 +1,17 @@
 // Playwright config for the D1 end-to-end slice (specs/d1-demo-slice.md §7.2, §7.3, D1-17). Chromium only, a fake
-// camera. Four projects, chosen by the run:
+// camera. Five projects, chosen by the run:
 //  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec but the m3a-*.spec.ts ones, one at a time, then
-//    `local-m3a`: the m3a-*.spec.ts ones that are not chaos, up to three files at the same time (they mostly wait for
+//    `local-m3a`: the m3a-*.spec.ts ones that are not chaos, up to five files at the same time (they mostly wait for
 //    real time to pass: a 5-minute deadline, a suspension). Both inside 25 minutes;
 //  - `m3a-chaos` (E2E_LOCAL=1 and E2E_M3A_CHAOS=1, scripts/e2e-local.mjs --pg-fault-proxy; M3a A-25): only those, with
 //    a JSON report that script reads, so a run in which no chaos spec ran cannot pass;
+//  - `phone` (E2E_LOCAL=1 and E2E_PHONE=1, scripts/e2e-local.mjs --phone; M3b DC-M3b-3): the folder `phone` only, where a
+//    person takes a test on a real phone; no browser of this computer opens;
 //  - `staging` (E2E_STAGING=1): tests/d1-slice.spec.ts only, with no trace ever kept (no secret in an artifact).
 // Record mode (E2E_RECORD=1, §7.3): headed, `slowMo` 250, 1280x720, video on; the slice adds captions and pauses.
 // Nothing here reads a secret; the base URL comes from the environment with a local default.
 import { defineConfig, devices, type PlaywrightTestProject } from '@playwright/test';
+import { fakeSpeechFile } from './support/fake-speech.js';
 
 /** Recruiter app origin: `E2E_RECRUITER_URL`, else the local `vite preview` port pinned in apps/recruiter (F9). */
 const baseURL = process.env['E2E_RECRUITER_URL'] ?? 'http://localhost:5174';
@@ -21,15 +24,21 @@ const CHAOS = process.env['E2E_M3A_CHAOS'] === '1';
 if (CHAOS && process.env['E2E_LOCAL'] !== '1') {
   throw new Error('E2E_M3A_CHAOS=1 needs E2E_LOCAL=1');
 }
+const PHONE = process.env['E2E_PHONE'] === '1';
+if (PHONE && process.env['E2E_LOCAL'] !== '1') {
+  throw new Error('E2E_PHONE=1 needs E2E_LOCAL=1');
+}
 const CHAOS_REPORT =
   process.env['E2E_M3A_CHAOS_TRY'] === '1'
     ? './test-results/m3a-chaos-try.json'
     : './test-results/m3a-chaos.json';
 /** The specs that run in real time for 20 minutes or more (specs/m3a-session-authority.md A-25). */
 const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
-/** The other M3a specs: each file has its own recruiter, test and candidates, so files can run side by side. */
-const M3A_SPECS = /m3a-(?!chaos-)[^/\\]*\.spec\.ts$/;
+/** The other M3a specs and the M3b ones: each file has its own recruiter, test and candidates, so files can run side by side. */
+const M3A_SPECS = /(?:m3a-(?!chaos-)|m3b-)[^/\\]*\.spec\.ts$/;
 const VIEWPORT = { width: 1280, height: 720 };
+/** A synthetic camera feed and microphone, and no permission prompt (candidate start photo, RT-9). */
+const FAKE_MEDIA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'];
 if (STAGING) {
   // SEC-W5-1: Playwright 1.63 writes an aria snapshot of the first open page into error-context.md when a test
   // fails (ArtifactsRecorder._takePageSnapshot, on context close and at test end); the snapshot holds input values.
@@ -56,10 +65,16 @@ const localM3a: PlaywrightTestProject = {
   name: 'local-m3a',
   testMatch: M3A_SPECS,
   dependencies: ['local'],
-  // Three browsers at once on a small CI runner: a screen may take longer than the 5 s default.
+  // Five browsers at once on a small CI runner: a screen may take longer than the 5 s default.
   expect: { timeout: 15_000 },
-  workers: 3,
-  ...(local.use === undefined ? {} : { use: local.use }),
+  workers: 5,
+  // M3b: spoken answers are recorded from a file with the loudness steps of speech (DC-M3b-2).
+  use: {
+    ...local.use,
+    launchOptions: {
+      args: [...FAKE_MEDIA, `--use-file-for-fake-audio-capture=${fakeSpeechFile()}`],
+    },
+  },
 };
 
 const chaos: PlaywrightTestProject = {
@@ -68,6 +83,12 @@ const chaos: PlaywrightTestProject = {
   workers: 1,
   expect: { timeout: 15_000 },
   ...(local.use === undefined ? {} : { use: local.use }),
+};
+
+const phone: PlaywrightTestProject = {
+  name: 'phone',
+  testDir: './phone',
+  use: { trace: 'off', video: 'off' },
 };
 
 const staging: PlaywrightTestProject = {
@@ -93,7 +114,7 @@ export default defineConfig({
   outputDir: './test-results',
   // The tests of one file always run in order; only the local-m3a project runs files side by side.
   fullyParallel: false,
-  workers: STAGING || CHAOS || RECORD ? 1 : 3,
+  workers: STAGING || CHAOS || RECORD || PHONE ? 1 : 5,
   forbidOnly: process.env['CI'] !== undefined,
   retries: 0,
   reporter: [
@@ -108,10 +129,9 @@ export default defineConfig({
     viewport: VIEWPORT,
     headless: !RECORD,
     launchOptions: {
-      // A synthetic camera feed, no permission prompt (candidate start photo, RT-9).
-      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+      args: FAKE_MEDIA,
       ...(RECORD ? { slowMo: 250 } : {}),
     },
   },
-  projects: STAGING ? [staging] : CHAOS ? [chaos] : [local, localM3a],
+  projects: STAGING ? [staging] : CHAOS ? [chaos] : PHONE ? [phone] : [local, localM3a],
 });

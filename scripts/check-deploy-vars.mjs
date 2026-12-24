@@ -70,7 +70,7 @@ export const API_STAGING_ORIGIN = 'https://trace-api-staging.abhayraj.workers.de
 /** The only members a public candidate-token key may carry (as scripts/ops/candidate-token-key.mjs writes). */
 const PUBLIC_MEMBERS = Object.freeze(['kty', 'crv', 'x', 'y', 'kid', 'alg', 'use']);
 
-/** M3a A-20, SEC2-3: how far ahead RELOGIN_AMNESTY_UNTIL may lie (the 10,800 s session cap). */
+/** M3a A-20, SEC2-3: how far ahead RELOGIN_AMNESTY_UNTIL may lie. M3b sessions can last 5 h; a longer amnesty needs a second deploy. */
 const AMNESTY_MAX_AHEAD_S = 3 * 60 * 60;
 /** Epoch seconds in plain decimal: no sign, fraction, exponent, leading zero or whitespace. */
 const EPOCH_SECONDS_RE = /^[1-9]\d{0,11}$/;

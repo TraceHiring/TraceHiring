@@ -3,6 +3,8 @@
 // is also filtered by the path org (a multi-org caller sees rows of each of their orgs through RLS). Rows are parsed
 // before use; a row that does not parse is a 503 `unavailable` (never echoed). Answer keys and rubrics are org-side
 // data: they never reach the test package.
+import { ItemFormat } from '@trace/shared/contracts/m1';
+import { Language } from '@trace/shared/contracts/m3b';
 import { z } from 'zod';
 import { orgFail, type Rest } from './org-context.js';
 
@@ -38,7 +40,7 @@ const SectionRowSchema = z.object({
   test_version_id: uuid,
   position: z.number().int().min(1),
   name: z.string(),
-  format: z.enum(['mcq', 'written']),
+  format: ItemFormat,
   weight: z.coerce.number(),
   time_limit_seconds: z.number().int().nullable(),
   pool_id: uuid.nullable(),
@@ -60,7 +62,7 @@ export const ItemRowSchema = z.object({
   item_id: uuid,
   test_version_id: uuid.nullable(),
   section_id: uuid.nullable(),
-  format: z.enum(['mcq', 'written']),
+  format: ItemFormat,
   position: z.number().int().min(1).nullable(),
   stem: z.string(),
   options: OptionsSchema,
@@ -69,6 +71,10 @@ export const ItemRowSchema = z.object({
   skill_key: z.string().nullable(),
   difficulty: z.coerce.number().nullable(),
   is_parameterised: z.boolean(),
+  // M3b B-15, B-41: only `publish_source_v2` sends them, the times for a voice item and a language that is not English.
+  prep_seconds: z.int().nullish(),
+  max_answer_seconds: z.int().nullish(),
+  language: Language.optional(),
 });
 export type ItemRow = z.infer<typeof ItemRowSchema>;
 

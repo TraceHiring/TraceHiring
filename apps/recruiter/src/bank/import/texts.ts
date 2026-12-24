@@ -49,6 +49,9 @@ export const FIELD_LABEL: Readonly<Record<ImportField, string>> = {
   image_file: 'Image file',
   image_alt: 'Image description',
   param_spec_json: 'Parameter spec',
+  prep_seconds: 'Preparation time',
+  max_answer_seconds: 'Answer time',
+  language: 'Language',
 };
 
 export const rowErrorText = (code: string): string =>

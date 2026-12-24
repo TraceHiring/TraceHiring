@@ -7,4 +7,6 @@ interface ImportMetaEnv {
    * e2e-local build. Anything that is not an https origin (or http on 127.0.0.1 / localhost) makes the app fail closed.
    */
   readonly VITE_EDGE_ORIGIN?: string;
+  /** Trace's support address for candidates (M3b F-M3b-7). Unset: the help panel shows no such line. */
+  readonly VITE_TRACE_SUPPORT_EMAIL?: string;
 }

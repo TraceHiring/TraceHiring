@@ -3,11 +3,11 @@
 // 503 or a network failure; nothing unsent is rewritten (M3a W2-9). A fake edge applies the SessionDO's
 // rules (high-water dedupe, gap → 409, a bad edit refuses the whole batch with 400) so the tests check that what the
 // server rebuilds equals what the candidate sees.
-import { ClientEvent, EventBatchReq } from '@trace/shared/contracts/candidate';
+import { ClientEventV3, EventBatchReqV3 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, ApiResult, FullAck } from '../api';
 import { ackFields, nonceOf } from '../fixtures.test-helpers';
-import type { EventBatchReq as BatchReq } from '@trace/shared/contracts/candidate';
+import type { EventBatchReqV3 as BatchReq } from '@trace/shared/contracts/candidate';
 import type { StreamTail } from '../buffer/types';
 import { isStorableText } from '../text';
 import { createOutbox, OUTBOX, type Outbox, type OutboxDeps, type OutboxEvents } from './outbox';
@@ -40,7 +40,7 @@ const fakeEdge = () => {
     hw: 0,
     texts: new Map<number, string>(),
     choices: new Map<number, string | null>(),
-    stored: [] as ClientEvent[],
+    stored: [] as ClientEventV3[],
     requests: [] as BatchReq[],
     bodies: [] as string[],
     mode: { kind: 'ok' } as Mode,
@@ -67,14 +67,14 @@ const fakeEdge = () => {
       return JSON.parse(JSON.stringify({ ok: false, ...mode, kind: undefined })) as ApiFailure;
     }
     // The contract the edge parses before the DO sees the batch.
-    if (!EventBatchReq.safeParse(batch).success)
+    if (!EventBatchReqV3.safeParse(batch).success)
       return { ok: false, code: 'bad_request', status: 400 };
     if (new TextEncoder().encode(JSON.stringify(batch)).length > 64 * 1024)
       return { ok: false, code: 'too_large', status: 413 };
     let hw = state.hw;
     const texts = new Map(state.texts);
     const choices = new Map(state.choices);
-    const accepted: ClientEvent[] = [];
+    const accepted: ClientEventV3[] = [];
     const refusedSeqs: number[] = [];
     let gap = false;
     for (const ev of batch.events) {
@@ -158,7 +158,7 @@ let seen: {
 
 /** The device's copy: what each `sync` was given, and the stored events of each stream. */
 const fakeDevice = () => {
-  const streams = new Map<string, readonly ClientEvent[]>();
+  const streams = new Map<string, readonly ClientEventV3[]>();
   const syncs: StreamTail[] = [];
   return {
     streams,
@@ -251,7 +251,7 @@ describe('batching and the wire shape', () => {
       option: 'b',
       n: N1,
     });
-    for (const ev of batch?.events ?? []) expect(ClientEvent.safeParse(ev).success).toBe(true);
+    for (const ev of batch?.events ?? []) expect(ClientEventV3.safeParse(ev).success).toBe(true);
     expect(edge.state.texts.get(2)).toBe('Hey');
     expect(seen.acks).toEqual([5]);
     // Nothing is resent once acknowledged.
@@ -356,6 +356,23 @@ describe('acks and the server clock', () => {
     await vi.advanceTimersByTimeAsync(10);
     await expect(done).resolves.toBe(true);
     expect(o.ackedSeq()).toBe(3);
+    expect(o.pending()).toBe(0);
+  });
+
+  it('flush tries at once when the line may be back, whatever the wait after an outage is', async () => {
+    const o = make();
+    edge.state.mode = { kind: 'network' };
+    o.choice(1, 'a', N1);
+    await vi.advanceTimersByTimeAsync(25_000); // by now the outbox waits up to 10 s between two tries
+    const { length } = edge.state.requests;
+    const refused = o.flush();
+    await vi.advanceTimersByTimeAsync(OUTBOX.minGapMs);
+    expect(await refused).toBe(false); // it asked, and the line is still away
+    expect(edge.state.requests.length).toBeGreaterThan(length);
+    edge.state.mode = { kind: 'ok' };
+    const done = o.flush();
+    await vi.advanceTimersByTimeAsync(OUTBOX.minGapMs);
+    await expect(done).resolves.toBe(true);
     expect(o.pending()).toBe(0);
   });
 

@@ -5,8 +5,9 @@
 // `wrangler ... create` is called for each name; an "already exists" answer counts as success, so a
 // re-run is idempotent, but only once `wrangler r2 bucket info --json` (same name, APAC location) or
 // `wrangler queues info` (its Queue Name line) confirms it (security review S6,
-// docs/reviews/D1-security-review-wave0-rest.md). Any other failure fails the deploy. Nothing is ever deleted, listed or
-// changed: this script has no code path for it. The buckets get the APAC location hint (the plan's
+// docs/reviews/D1-security-review-wave0-rest.md). Any other failure fails the deploy. No resource is ever deleted
+// or changed: this script has no code path for it. The one thing it sets besides is the expiry rule on `voice-parts/`
+// (EXPIRY_RULES), added when it is missing and never replaced. The buckets get the APAC location hint (the plan's
 // `r2_apac` residency, docs/build-notes.md orgs.data_residency), which cannot be changed later, so
 // it is set on creation. Runs only in CI, on the step that holds CLOUDFLARE_API_TOKEN.
 import { spawnSync } from 'node:child_process';
@@ -38,6 +39,19 @@ export const QUEUES = Object.freeze([
   'trace-admin-staging',
   'trace-messages-dlq-staging',
   'trace-messages-staging',
+]);
+
+/**
+ * M3b B-19, B-20: R2 deletes the voice chunks that a crash left behind; the SessionDO deletes all others itself. One
+ * prefix per rule, never a whole bucket: the same bucket holds the evidence.
+ */
+export const EXPIRY_RULES = Object.freeze([
+  Object.freeze({
+    bucket: 'trace-evidence-staging',
+    name: 'voice-parts-3-days',
+    prefix: 'voice-parts/',
+    days: 3,
+  }),
 ]);
 
 const BUCKET_LOCATION = 'apac';
@@ -112,15 +126,8 @@ const firstLine = (result) => {
   return line.length > 200 ? `${line.slice(0, 200)}…` : line;
 };
 
-/** Creates one resource; returns { violation } or { report }. */
-function create(run, kind, name, args) {
-  const result = call(run, args);
-  if (!result.error && result.status === 0) return { report: `${kind} ${name}: created` };
-  if (!result.error && result.status !== null && EXISTS_RE[kind].test(errorBlock(result))) {
-    const why = confirm(run, kind, name);
-    if (why === '') return { report: `${kind} ${name}: already exists (confirmed)` };
-    return { violation: `${kind} ${name}: already exists but could not be confirmed (${why})` };
-  }
+/** Why a call failed: its status, its first line and the Cloudflare codes. */
+function failure(result) {
   const why = result.error
     ? result.error.message
     : result.status === null
@@ -132,9 +139,68 @@ function create(run, kind, name, args) {
     ...new Set([...errorBlock(result).matchAll(/\[code: (\d{1,6})\]/g)].map((m) => m[1])),
   ];
   const tail = codes.length > 0 ? `; Cloudflare codes ${codes.join(', ')}` : '';
-  return {
-    violation: `${kind} ${name}: create failed (${why})${detail ? `: ${detail}` : ''}${tail}`,
-  };
+  return `(${why})${detail ? `: ${detail}` : ''}${tail}`;
+}
+
+/** The rules `wrangler r2 bucket lifecycle list` printed, or null when the output is not understood. */
+function rulesOf(result) {
+  if (result.error || result.status !== 0) return null;
+  const stdout = plain(result.stdout);
+  if (/^There are no lifecycle rules for bucket /m.test(stdout)) return [];
+  const rules = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const [, label, value] = /^(name|enabled|prefix|action):\s+(.*?)\s*$/.exec(line) ?? [];
+    if (label === 'name') rules.push({ name: value });
+    else if (label !== undefined && rules.length > 0) rules.at(-1)[label] = value;
+  }
+  return rules.length > 0 ? rules : null;
+}
+
+/** Adds one expiry rule when it is missing. A rule of that name that says something else is an error, never replaced. */
+function ensureRule(run, { bucket, name, prefix, days }) {
+  const lifecycle = ['exec', 'wrangler', 'r2', 'bucket', 'lifecycle'];
+  const label = `bucket ${bucket} rule ${name}`;
+  const listed = call(run, [...lifecycle, 'list', bucket]);
+  const rules = rulesOf(listed);
+  if (rules === null)
+    return { violation: `${label}: the rules could not be read ${failure(listed)}` };
+  const found = rules.filter((r) => r.name === name);
+  if (found.length > 0) {
+    const same = found.every(
+      (r) =>
+        r.enabled === 'Yes' &&
+        r.prefix === prefix &&
+        r.action === `Expire objects after ${days} days`,
+    );
+    return same
+      ? { report: `${label}: already set (confirmed)` }
+      : { violation: `${label}: exists but differs; correct it by hand` };
+  }
+  const added = call(run, [
+    ...lifecycle,
+    'add',
+    bucket,
+    name,
+    prefix,
+    '--expire-days',
+    String(days),
+  ]);
+  if (added.error || added.status !== 0) {
+    return { violation: `${label}: add failed ${failure(added)}` };
+  }
+  return { report: `${label}: added` };
+}
+
+/** Creates one resource; returns { violation } or { report }. */
+function create(run, kind, name, args) {
+  const result = call(run, args);
+  if (!result.error && result.status === 0) return { report: `${kind} ${name}: created` };
+  if (!result.error && result.status !== null && EXISTS_RE[kind].test(errorBlock(result))) {
+    const why = confirm(run, kind, name);
+    if (why === '') return { report: `${kind} ${name}: already exists (confirmed)` };
+    return { violation: `${kind} ${name}: already exists but could not be confirmed (${why})` };
+  }
+  return { violation: `${kind} ${name}: create failed ${failure(result)}` };
 }
 
 /** Runs every create. `run(args)` returns a spawnSync-shaped result; it never gets a delete verb. */
@@ -149,8 +215,17 @@ export function ensureResources({ run }) {
     ]),
     ...QUEUES.map((name) => ['queue', name, ['exec', 'wrangler', 'queues', 'create', name]]),
   ];
+  const failed = new Set();
   for (const [kind, name, args] of jobs) {
     const r = create(run, kind, name, args);
+    if (r.violation) {
+      violations.push(r.violation);
+      failed.add(name);
+    } else report.push(r.report);
+  }
+  for (const rule of EXPIRY_RULES) {
+    if (failed.has(rule.bucket)) continue;
+    const r = ensureRule(run, rule);
     if (r.violation) violations.push(r.violation);
     else report.push(r.report);
   }

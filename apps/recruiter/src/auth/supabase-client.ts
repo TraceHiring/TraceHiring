@@ -136,7 +136,7 @@ export interface RecruiterSupabase {
       challengeAndVerify(params: { factorId: string; code: string }): Promise<Outcome<unknown>>;
     };
   };
-  from(table: 'memberships' | 'orgs'): { select(columns: string): RowSelect };
+  from(table: 'memberships' | 'orgs' | 'workspaces'): { select(columns: string): RowSelect };
 }
 
 export type ClientFactory = (

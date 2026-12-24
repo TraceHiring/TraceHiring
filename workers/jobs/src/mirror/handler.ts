@@ -25,17 +25,27 @@
 // M3a (spec m3a §3.7; DB-5, DB-6, AT-M3a-11): a progress mirror may have stored the sessions row first, so the row is
 // inserted or moved forward from in_progress by the higher seq (./writes.ts upsertSession), never left as it was. Right
 // after the key check, before any R2 read, a stored row of another session (`mirror_session_mismatch`), a suspended
-// row or an in_progress row at this seq or above (`mirror_session_not_final`), and a pre-M3a message over an
-// in_progress row (`mirror_authority_missing`) are refused (a final row goes on: a replay whose key was lost). The
-// authority block's counters go on the row, its outages into session_disconnects after the row, and each served
-// item carries its nonce hash. A pre-M3a message without the block reads as zero counters (OPEN-M3a-3).
+// row or an in_progress row at this seq or above (`mirror_session_not_final`) are refused (a final row goes on: a
+// replay whose key was lost). The authority block's counters go on the row, its outages into session_disconnects after
+// the row, and each served item carries its nonce hash.
+//
+// M3b (specs/m3b-candidate-experience.md §3.4, §3.6, W0-10, W0-20, W0-24): the row also takes the extra time, the
+// accommodation flag and the device summary; retakes, recordings, diary entries and nudges get their rows. A withdrawal
+// after the end (`withdrawnAfterEndAt`, or a request already here) is recorded in this transaction, after the session row,
+// so no stage can start a result in between. An ended session of an expired, revoked or withdrawn invitation is stored when
+// its candidate withdrew (its row is how the deletion finds its files), by a request that is here or by this message's own
+// time, which becomes the request (W1-11; the database checks for it at the commit). The invitation keeps its status. Once a
+// withdrawal stands no answer is copied; the report row is written in every case, so the rows of an ended session do not
+// depend on which came first (W1-12).
 //
 // The job writes the rows itself rather than through private.mirror_session because the carried C1b binding needs
 // a photo the head check refused to be dropped while the message still names it, and mirror_session refuses a
 // message with neither a photo nor a skip reason (see docs/reviews/D1-r2-writer-report.md).
 import { isStorableText, type SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { jobKey, type EvidenceReader, type SqlTx } from '@trace/shared/jobs';
+import type { Logger } from '@trace/shared/log';
 import { sessionItemsV2 } from './draws.js';
+import { voiceMedia } from './voice.js';
 import { readFinalAnswers, sha256Hex, verifiedPhoto } from './evidence.js';
 import { MIRROR_LAYOUT_CODES, checkServedLayout } from '../quality/layout.js';
 import {
@@ -44,19 +54,25 @@ import {
   insertDisconnects,
   insertKey,
   insertMedia,
+  insertNotes,
   insertReport,
   insertResponses,
+  insertVoice,
   isFinalState,
   keyExists,
   loadLayout,
   lockInvitation,
+  m3bColumns,
+  nudgesValid,
   outagesValid,
   readSession,
+  recordWithdrawal,
   samePins,
   submitInvitation,
   upsertItems,
   upsertItemsV2,
   upsertSession,
+  withdrawalRequested,
   type ResponseInsert,
   type SessionInsert,
 } from './writes.js';
@@ -64,14 +80,25 @@ import {
 export interface MirrorDeps {
   tx: SqlTx;
   evidence: EvidenceReader;
+  log?: Logger | undefined;
 }
 
 const fail = (code: string): never => {
   throw new Error(code);
 };
 
-/** Invitation states no mirror may write a session for (the sessions guard refuses them too). */
-export const DEAD = new Set(['revoked', 'expired', 'blocked_age']);
+/**
+ * Whether no mirror may write a session for this invitation (the sessions guard refuses it too): always for a blocked one,
+ * and for a closed one unless its candidate has withdrawn (M3b W0-24, W1-11).
+ */
+export const isDead = (status: string, withdrawn: boolean): boolean =>
+  status === 'blocked_age' || (isClosed(status) && !withdrawn);
+/** An invitation that is over without a submitted session: its status is never changed again. */
+const CLOSED = new Set(['revoked', 'expired', 'withdrawn']);
+export const isClosed = (status: string): boolean => CLOSED.has(status);
+
+const attemptOf = (served: SessionMirrorMessage['served'][number]): number =>
+  'attempt' in served ? (served.attempt ?? 1) : 1;
 
 /** final.json's answers as response rows (hash-checked, served positions only, storable text only). */
 const readAnswers = async (
@@ -79,7 +106,12 @@ const readAnswers = async (
   message: SessionMirrorMessage,
 ): Promise<{ itemVersionId: string; row: Omit<ResponseInsert, 'session_item_id'> }[]> => {
   const final = await readFinalAnswers(evidence, message);
-  const itemAt = new Map(message.served.map((s) => [s.position, s.itemVersionId]));
+  // A retake shares its position with its first attempt; both are recordings, which have no answer in this file.
+  const itemAt = new Map(
+    message.served
+      .filter((s) => attemptOf(s) === 1)
+      .map((s) => [s.position, s.itemVersionId] as const),
+  );
   const answers: { itemVersionId: string; row: Omit<ResponseInsert, 'session_item_id'> }[] = [];
   for (const a of final.answers) {
     const itemVersionId = itemAt.get(a.position);
@@ -130,8 +162,8 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     return fail('mirror_bad_message');
   }
 
-  // Served items: one per position and per item version (a repeat is a malformed message, never a retry).
-  const positions = new Set(message.served.map((s) => s.position));
+  // Served items: one per position, attempt and item version (a repeat is a malformed message, never a retry).
+  const positions = new Set(message.served.map((s) => `${s.position}:${attemptOf(s)}`));
   const itemIds = new Set(message.served.map((s) => s.itemVersionId));
   if (positions.size !== message.served.length || itemIds.size !== message.served.length) {
     return fail('mirror_bad_message');
@@ -140,18 +172,30 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     return fail('mirror_bad_message');
   }
   // A final is never suspended: a suspension time on it would fail the sessions CHECK on every redelivery.
-  if (message.authority !== undefined && message.authority.suspendedAt !== null) {
+  if (message.authority.suspendedAt !== null) {
     return fail('mirror_bad_message');
   }
   // Every outage must hold the session_disconnects CHECKs (writes.ts outagesValid), before anything is read.
-  if (!outagesValid(message.authority?.outages ?? [])) return fail('mirror_bad_message');
+  if (!outagesValid(message.authority.outages)) return fail('mirror_bad_message');
+  if (!nudgesValid(message.nudges ?? [])) return fail('mirror_bad_message');
+  const { withdrawnAfterEndAt } = message;
+  if (
+    withdrawnAfterEndAt !== undefined &&
+    Date.parse(withdrawnAfterEndAt) < Date.parse(message.submittedAt)
+  ) {
+    return fail('mirror_bad_message');
+  }
   // Package v2 (spec m1 R5-42): every row is built, and every invariant checked, before anything is read or written.
   const rowsV2 = message.v === 2 ? sessionItemsV2(message) : null;
+  const recordings = voiceMedia(
+    message,
+    message.voice ?? [],
+    message.v === 2 ? message : null,
+    rowsV2 ?? [],
+  );
 
   const invitation = await lockInvitation(tx, orgId, message.invitationId);
   if (invitation === null) return fail('mirror_invitation_missing');
-  if (await keyExists(tx, orgId, key)) return; // duplicate: the first mirror committed everything
-
   const row: SessionInsert = {
     sessionId,
     testVersionId: message.testVersionId,
@@ -162,13 +206,30 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     startedAt: message.startedAt,
     deadlineAt: message.deadlineAt,
     submittedAt: message.submittedAt,
+    withdrawnAt: null,
     mirrorSeq: message.mirrorSeq,
     receiptRef: message.receiptRef,
-    authority: authorityColumns(message.authority, message),
+    authority: authorityColumns(message.authority),
+    m3b: m3bColumns(message),
   };
+  if (await keyExists(tx, orgId, key)) {
+    // Duplicate: the first mirror committed everything, but for a withdrawal that came between two sends of the final. The
+    // key names the session only, so whose withdrawal it is comes from the stored rows (rule 5, D3-SEC-1).
+    if (withdrawnAfterEndAt === undefined) return;
+    const mirrored = await readSession(tx, orgId, sessionId);
+    if (
+      invitation.session_id !== sessionId ||
+      mirrored?.invitation_id !== message.invitationId ||
+      !samePins(mirrored, row)
+    ) {
+      return fail('mirror_session_mismatch');
+    }
+    await recordWithdrawal(tx, orgId, message.invitationId, withdrawnAfterEndAt);
+    return;
+  }
   // Fail fast, before any R2 read: a final that can never land over the stored row (another session's row; a
-  // suspended row; an in_progress row this seq cannot move; or a pre-M3a message whose zero counters the guard would
-  // refuse) is a constant code, retried and then dead-lettered. A final row goes on (a replay whose key was lost).
+  // suspended row; an in_progress row this seq cannot move) is a constant code, retried and then dead-lettered. A final
+  // row goes on (a replay whose key was lost).
   const stored = await readSession(tx, orgId, sessionId);
   if (stored !== null) {
     if (stored.invitation_id !== message.invitationId || !samePins(stored, row)) {
@@ -178,10 +239,12 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
       if (stored.state !== 'in_progress' || stored.mirror_seq >= message.mirrorSeq) {
         return fail('mirror_session_not_final');
       }
-      if (message.authority === undefined) return fail('mirror_authority_missing');
     }
   }
-  if (DEAD.has(invitation.status)) return fail('mirror_dead_invitation');
+  const withdrawn =
+    (await withdrawalRequested(tx, orgId, message.invitationId)) ||
+    withdrawnAfterEndAt !== undefined;
+  if (isDead(invitation.status, withdrawn)) return fail('mirror_dead_invitation');
   if (invitation.session_id !== sessionId) return fail('mirror_session_mismatch');
   if (
     !(await consentExists(
@@ -205,12 +268,12 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   }
 
   // Spec F5: R2 is read only now, after the key check, so a redelivery after success never depends on it.
-  const answers = await readAnswers(evidence, message);
+  const answers = withdrawn ? [] : await readAnswers(evidence, message);
   const photo = await verifiedPhoto(evidence, message);
 
   await upsertSession(tx, orgId, row);
   // DB-6: the final carries every outage too (a progress mirror may never have landed); after the row exists.
-  await insertDisconnects(tx, orgId, sessionId, message.authority?.outages ?? []);
+  await insertDisconnects(tx, orgId, sessionId, message.authority.outages);
   const sessionItem =
     rowsV2 === null
       ? await upsertItems(
@@ -237,15 +300,21 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     }),
   );
   if (photo !== null) await insertMedia(tx, orgId, sessionId, photo);
+  await insertVoice(tx, orgId, sessionId, sessionItem, recordings, deps.log);
+  await insertNotes(tx, orgId, sessionId, message);
   await insertReport(tx, orgId, sessionId);
+  if (withdrawn) {
+    await recordWithdrawal(tx, orgId, message.invitationId, withdrawnAfterEndAt ?? null);
+  }
   // After the sessions row exists (L-35: the invitations guard requires it for `submitted`).
-  await submitInvitation(tx, orgId, message.invitationId);
+  if (!isClosed(invitation.status)) await submitInvitation(tx, orgId, message.invitationId);
   await insertKey(tx, orgId, key, sessionId, message.submittedAt);
 };
 
 const FALLBACK = 'mirror_failed';
-/** The constant error of the progress stage (./progress.ts) for a driver or database error. */
+/** The constant errors of the lone stages (./progress.ts, ./withdrawn.ts) for a driver or database error. */
 export const PROGRESS_FALLBACK = 'progress_failed';
+export const WITHDRAWN_FALLBACK = 'withdrawn_failed';
 
 const CONSTANT_CODE = /^[a-z][a-z0-9_]{2,63}$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;

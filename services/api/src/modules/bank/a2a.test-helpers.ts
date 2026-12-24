@@ -56,6 +56,9 @@ const CONTENT = [
   'is_parameterised',
   'param_spec',
   'media',
+  'prep_seconds',
+  'max_answer_seconds',
+  'language',
 ] as const;
 
 const tableOf = (db: FakeDb, name: string): Row[] => (db.tables[name] ??= []);
@@ -204,6 +207,8 @@ const VERSION_CONTENT = [
   'param_spec',
   'media',
   'content_sha256',
+  'prep_seconds',
+  'max_answer_seconds',
 ] as const;
 
 /**
@@ -251,6 +256,8 @@ const saveBankDraft =
       takeInside(failures, 'update', 'item_versions');
       const merged: Row = { ...old };
       for (const col of VERSION_CONTENT) merged[col] = nul(c[col]);
+      // M3b B-41: an update without a language keeps the stored one.
+      merged.language = c.language ?? old.language;
       version = (await hooks?.update?.(old, merged, db)) ?? merged;
       versions[versions.indexOf(old)] = version;
       takeInside(failures, 'remove', 'item_answer_keys');
@@ -283,6 +290,9 @@ const saveBankDraft =
         param_spec: nul(c.param_spec),
         media: nul(c.media),
         content_sha256: c.content_sha256,
+        prep_seconds: nul(c.prep_seconds),
+        max_answer_seconds: nul(c.max_answer_seconds),
+        language: c.language ?? 'en',
       });
     }
     if (key !== null) {
@@ -364,6 +374,11 @@ export const a2aDb = (opts: A2aDbOptions = {}) => {
           const item = tableOf(d, 'items').find((i) => i.id === row.item_id);
           if (item === undefined) throw new RestError(409, '23503');
           if (item.format !== row.format) throw guard();
+          // M3b item_versions_voice_times: both times for a voice item, neither for any other.
+          const times = [row.prep_seconds ?? null, row.max_answer_seconds ?? null];
+          if (times.some((t) => (t !== null) !== (row.format === 'voice'))) {
+            throw new RestError(400, '23514');
+          }
           // M1-m `item_versions_one_open_per_item` (R5-64 a): one draft or in-review bank version per item.
           if (
             tableOf(d, 'item_versions').some(
@@ -393,6 +408,9 @@ export const a2aDb = (opts: A2aDbOptions = {}) => {
             is_parameterised: false,
             param_spec: null,
             media: null,
+            language: 'en',
+            prep_seconds: null,
+            max_answer_seconds: null,
             origin: 'human',
             approved_by: null,
             approved_at: null,
@@ -658,6 +676,9 @@ export const seedVersion = (db: FakeDb, patch: Row = {}): Row => {
     is_parameterised: false,
     param_spec: null,
     media: null,
+    language: 'en',
+    prep_seconds: format === 'voice' ? 30 : null,
+    max_answer_seconds: format === 'voice' ? 90 : null,
     created_by: USER,
     approved_by: USER,
     approved_at: '2026-10-23T07:00:00.000001+00:00',

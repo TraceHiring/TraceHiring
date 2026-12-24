@@ -5,7 +5,7 @@
 //
 // Work runs one job at a time. A sync that has not started yet takes the newer events of the same stream instead of
 // queueing again, so fast typing costs one write at a time. Nothing here throws, and nothing here is logged.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { isOffline } from '../api';
 import { retryAfterMs } from './retry-after';
 import { encodeEvent, importKey, newRawKey, sealedSize, sealEvent, unsealEvent } from './seal';
@@ -15,10 +15,6 @@ import type { BufferStatus, DeleteStaleStores, OpenBuffer, StreamTail } from './
 /** Per session, over all its streams (§7). */
 export const BUFFER_CAP: Usage = { bytes: 5 * 1024 * 1024, events: 20_000 };
 
-/** The session cap of 3 h, the credit cap and the tail window, rounded up (R3 SEC2-2). */
-const STALE_AFTER_MS = 4 * 60 * 60_000;
-/** A session stamped further ahead than this was stored under a wrong clock: its age is not known. */
-const AHEAD_MS = 5 * 60_000;
 const KEY_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 10_000];
 /** A write that takes longer shows the device as not saving until it is done (W2-10). */
 const SLOW_MS = 1_000;
@@ -27,7 +23,7 @@ const WRITE_AGAIN_MS = 5_000;
 
 /** A stored event: the same object the caller passed, and its sealed size. */
 interface Kept {
-  event: ClientEvent;
+  event: ClientEventV3;
   size: number;
 }
 
@@ -46,7 +42,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   let refused = false;
 
   /** The newest events of each stream, oldest stream first: what the stored copy has to become. */
-  const latest = new Map<string, readonly ClientEvent[]>();
+  const latest = new Map<string, readonly ClientEventV3[]>();
   /** When this page first saw each stream, which may be long before the key or the disk lets it be stored. */
   const since = new Map<string, number>();
   /** What this page knows to be stored. The store checks it, since another tab may have changed it. */
@@ -136,7 +132,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   const sealWhatFits = async (
     k: CryptoKey,
     streamId: string,
-    events: readonly ClientEvent[],
+    events: readonly ClientEventV3[],
     used: Usage,
   ): Promise<SealedRecord[]> => {
     let { events: count, bytes } = used;
@@ -154,7 +150,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   const apply = async (
     k: CryptoKey,
     streamId: string,
-    events: readonly ClientEvent[],
+    events: readonly ClientEventV3[],
   ): Promise<void> => {
     // Once more after another tab moved a record, and once more when it made room.
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -310,7 +306,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
           );
           const mine = known.get(streamId);
           const seen = new Map<number, Kept>();
-          const events: ClientEvent[] = [];
+          const events: ClientEventV3[] = [];
           for (const [i, record] of records.entries()) {
             const event = opened[i];
             const before = events.at(-1);
@@ -373,8 +369,8 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   };
 };
 
-export const deleteStaleStores: DeleteStaleStores = async () => {
+export const deleteStaleStores: DeleteStaleStores = async (own) => {
   const store = createSealedStore();
-  await store.sweep(STALE_AFTER_MS, AHEAD_MS);
+  await store.sweep(own);
   store.close();
 };

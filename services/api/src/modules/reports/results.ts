@@ -1,7 +1,10 @@
 // GET /v1/orgs/:orgId/tests/:testId/results -> ResultsListResponse and GET /v1/orgs/:orgId/review/reports ->
 // ReviewQueueResponse (spec §6.1, §6.2, §6.3). Answer Quality only (rule 1): a row is the report id, the candidate
-// label, the submit time and `quality` (pending, or the score with the boolean `belowCutoff`, never null, L-15). No
-// row has an integrity field, and nothing here reads an integrity table, so no band can be sorted or filtered on.
+// label, the submit time, `withdrawnAt` and `quality` (pending, not scored, withheld, or the score with the boolean
+// `belowCutoff`, never null, L-15). M3b (W1-1, W1-12): "withdrawn" and "not scored" are neutral states, read as the
+// caller after the page is chosen, so neither orders, filters nor pages anything (rules 1, 2 and 6). The quality of a
+// candidate who withdrew is `withheld`: no score and no cutoff mark is sent (W2-10). No row has an integrity field, and
+// nothing here reads an integrity table, so no band can be sorted or filtered on.
 // "Below cutoff" is a plain mark with no action (rule 6; D1 has no bulk action).
 //
 // M2 paging (specs/m2-scheduling-invites.md R5-31, R5-44, R5-64 g, R5-65 b, AT-M2-29; lead-part reviews DB-9,
@@ -33,7 +36,7 @@ import {
   type OrgCaller,
   type Rest,
 } from '../tests/org-context.js';
-import { orgReader, type OrgReader } from './read.js';
+import { orgReader, withdrawalTimes, type OrgReader } from './read.js';
 import {
   AssignedTest,
   InvitationLabel,
@@ -43,8 +46,11 @@ import {
   QUALITY_SUMMARY_COLUMNS,
   ReportRef,
   REPORT_REF_COLUMNS,
+  SessionPlace,
+  SESSION_PLACE_COLUMNS,
   TestName,
   TestVersionCutoff,
+  VoiceSection,
 } from './rows.js';
 
 /** Rows per results page (R5-31: at most 200); one more is asked for to know whether a next page exists. */
@@ -122,14 +128,85 @@ const ResultsPageRow = z.strictObject({
 const QueueSession = z.strictObject({
   id: z.uuid(),
   test_id: z.uuid(),
+  test_version_id: z.uuid(),
   invitation_id: z.uuid(),
   submitted_at: Iso,
 });
 type QueueSession = z.infer<typeof QueueSession>;
-const QUEUE_SESSION_COLUMNS = 'id,test_id,invitation_id,submitted_at';
+const QUEUE_SESSION_COLUMNS = 'id,test_id,test_version_id,invitation_id,submitted_at';
 
 const ms = (iso: string): number => Date.parse(iso);
 const msIso = (t: number): string => new Date(t).toISOString();
+
+type Quality = ResultRow['quality'];
+
+interface Place {
+  invitationId: string;
+  testVersionId: string;
+  hasCard: boolean;
+}
+
+/**
+ * The neutral part of a row for the given results: when its candidate withdrew (null when they did not, or the caller
+ * is not shown it) and the quality to send. A withdrawal withholds the quality (W2-10); a result with no card is
+ * `not_scored` when its test has spoken answers (W1-1); M5 keeps that for test versions published before it (W2-14).
+ */
+const neutralStates = async (read: OrgReader, places: readonly Place[]) => {
+  const [at, voice] = await Promise.all([
+    withdrawalTimes(
+      read,
+      places.map((p) => p.invitationId),
+    ),
+    read.rowsIn(
+      VoiceSection,
+      'sections',
+      'test_version_id',
+      places.filter((p) => !p.hasCard).map((p) => p.testVersionId),
+      { select: 'test_version_id', format: 'eq.voice' },
+    ),
+  ]);
+  const spoken = new Set(voice.map((v) => v.test_version_id));
+  const noCard = (testVersionId: string): Quality =>
+    spoken.has(testVersionId)
+      ? { state: 'not_scored', reason: 'voice_answers' }
+      : { state: 'pending' };
+  return (
+    place: Pick<Place, 'invitationId' | 'testVersionId'>,
+    card: { score: number; meetsCutoff: boolean } | null,
+  ): Pick<ResultRow, 'withdrawnAt' | 'quality'> => {
+    const withdrawnAt = at.get(place.invitationId) ?? null;
+    if (withdrawnAt !== null) {
+      return { withdrawnAt, quality: { state: 'withheld', reason: 'withdrawn' } };
+    }
+    return {
+      withdrawnAt,
+      quality:
+        card === null
+          ? noCard(place.testVersionId)
+          : { state: 'ready', score: card.score, belowCutoff: !card.meetsCutoff },
+    };
+  };
+};
+
+/**
+ * The session (invitation and test version) of each report of a results page, read as the caller. A report or session
+ * that cannot be read again fails the page: its row would say "not withdrawn" without knowing (W2-10).
+ */
+const placesOf = async (read: OrgReader, reportIds: readonly string[]) => {
+  const reports = await read.rowsIn(ReportRef, 'reports', 'id', reportIds, {
+    select: REPORT_REF_COLUMNS,
+  });
+  const sessions = await read.rowsIn(
+    SessionPlace,
+    'sessions',
+    'id',
+    reports.map((r) => r.session_id),
+    { select: SESSION_PLACE_COLUMNS },
+  );
+  const sessionOf = new Map(sessions.map((s) => [s.id, s]));
+  const placeOf = new Map(reports.map((r) => [r.id, sessionOf.get(r.session_id)]));
+  return reportIds.map((id) => placeOf.get(id) ?? orgFail('unavailable'));
+};
 
 /**
  * One page of the results list in D1's score-first order (R5-44, R5-65 b). The test is confirmed in the path org
@@ -179,16 +256,32 @@ export const loadResults = async (
           reportId: last.report_id,
         })
       : null;
+  const places = await placesOf(
+    read,
+    page.map((r) => r.report_id),
+  );
+  const rows = page.map((r, i) => {
+    const s = places[i] ?? orgFail('unavailable');
+    return {
+      row: r,
+      place: { invitationId: s.invitation_id, testVersionId: s.test_version_id },
+      card:
+        r.score === null || r.meets_cutoff === null
+          ? null
+          : { score: r.score, meetsCutoff: r.meets_cutoff },
+    };
+  });
+  const stateOf = await neutralStates(
+    read,
+    rows.map(({ place, card }) => ({ ...place, hasCard: card !== null })),
+  );
   return {
     cutoff: pinned.quality_cutoff,
-    rows: page.map((r) => ({
-      reportId: r.report_id,
-      label: r.candidate_label,
-      submittedAt: r.submitted_at,
-      quality:
-        r.score === null || r.meets_cutoff === null
-          ? { state: 'pending' }
-          : { state: 'ready', score: r.score, belowCutoff: !r.meets_cutoff },
+    rows: rows.map(({ row, place, card }) => ({
+      reportId: row.report_id,
+      label: row.candidate_label,
+      submittedAt: row.submitted_at,
+      ...stateOf(place, card),
     })),
     nextCursor,
   };
@@ -218,20 +311,32 @@ const queueRows = async (
   ]);
   const labelOf = new Map(labels.map((l) => [l.id, l.candidate_label]));
   const qualityOf = new Map(quality.map((q) => [q.id, q]));
+  const cardOf = (report: ReportRef) => {
+    const q = qualityOf.get(report.quality_card_id ?? '');
+    return q?.session_id === report.session_id ? q : undefined;
+  };
+  const stateOf = await neutralStates(
+    read,
+    pairs.map((p) => ({
+      invitationId: p.session.invitation_id,
+      testVersionId: p.session.test_version_id,
+      hasCard: cardOf(p.report) !== undefined,
+    })),
+  );
   const rows: (ResultRow & { testId: string })[] = [];
   for (const { report, session } of pairs) {
     const label = labelOf.get(session.invitation_id);
     if (label === undefined) continue;
-    const q = report.quality_card_id === null ? undefined : qualityOf.get(report.quality_card_id);
+    const q = cardOf(report);
     rows.push({
       testId: report.test_id,
       reportId: report.id,
       label,
       submittedAt: session.submitted_at,
-      quality:
-        q === undefined || q.session_id !== report.session_id
-          ? { state: 'pending' }
-          : { state: 'ready', score: q.score, belowCutoff: !q.meets_cutoff },
+      ...stateOf(
+        { invitationId: session.invitation_id, testVersionId: session.test_version_id },
+        q === undefined ? null : { score: q.score, meetsCutoff: q.meets_cutoff },
+      ),
     });
   }
   return rows;
@@ -352,10 +457,7 @@ export const loadReviewQueue = async (
   return {
     reports: rows.flatMap((row) => {
       const testName = nameOf.get(row.testId);
-      const { reportId, label, submittedAt, quality } = row;
-      return testName === undefined
-        ? []
-        : [{ reportId, label, submittedAt, quality, testId: row.testId, testName }];
+      return testName === undefined ? [] : [{ ...row, testName }];
     }),
     nextCursor,
   };

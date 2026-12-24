@@ -36,6 +36,7 @@ export const INVITATION_STATUS_LABEL: Readonly<Record<InvitationRow['status'], s
   expired: 'Expired',
   revoked: 'Revoked',
   blocked_age: 'Blocked (age)',
+  withdrawn: 'Withdrawn by the candidate',
 };
 
 /** The latest message status per purpose (M2-14), in words a recruiter can act on. */

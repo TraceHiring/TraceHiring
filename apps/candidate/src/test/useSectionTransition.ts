@@ -18,7 +18,7 @@
 // M3a (W2-8, W2-11): the screen reads the attach answer itself, since the session may be suspended by then. `cancel` ends
 // a transition whose stream recovery took over: from that moment it sends, holds and attaches nothing, wherever it was.
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { CandidateApi } from '../api';
+import { sessionOver, type CandidateApi, type SessionOver } from '../api';
 import { attachTimed, attachWaitMs } from '../attach';
 import type { Attached } from '../buffer/types';
 import type { Held, Outbox } from './outbox';
@@ -39,7 +39,7 @@ export interface TransitionDeps {
   hold(events: Held[], streamId: string): void;
   /** The attach answered nothing usable: recovery goes on from here (W2-20). */
   lost(): void;
-  end(why: 'superseded' | 'invalid'): void;
+  end(why: SessionOver): void;
 }
 
 export const useSectionTransition = (deps: TransitionDeps) => {
@@ -72,10 +72,9 @@ export const useSectionTransition = (deps: TransitionDeps) => {
       if (!mayRun()) return;
       const now = depsRef.current;
       if (res.ok) return now.attached(res.value);
-      if (res.code === 'superseded') return now.end('superseded');
       if (res.code === 'unexpected') return now.lost();
       const retried = res.code === 'network' || res.status === 503 || res.status === 429;
-      if (!retried) return now.end('invalid');
+      if (!retried) return now.end(sessionOver(res.code));
       await sleep(attachWaitMs(res, failures));
     }
   };

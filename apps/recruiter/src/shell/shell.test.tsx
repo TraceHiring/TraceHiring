@@ -32,17 +32,21 @@ describe('navFor', () => {
       expect(labels([role])).toEqual([
         'Tests',
         'Drives',
+        'Extra time requests',
         'Item bank',
         'Item approvals',
         'Library',
+        'Candidate information and support',
         'Demo outbox',
       ]);
     expect(labels(['admin'])).toEqual([
       'Tests',
       'Drives',
+      'Extra time requests',
       'Item bank',
       'Item approvals',
       'Library',
+      'Candidate information and support',
       'Integrity settings',
       'Members',
       'Demo outbox',
@@ -50,9 +54,11 @@ describe('navFor', () => {
     expect(navFor(['recruiter'], null).map((i) => i.label)).toEqual([
       'Tests',
       'Drives',
+      'Extra time requests',
       'Item bank',
       'Item approvals',
       'Library',
+      'Candidate information and support',
     ]);
   });
 

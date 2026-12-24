@@ -11,6 +11,8 @@
 //     file in the scanned directory and skips marked lines, so either could hide a finding
 //   - a dist/ holds an archive (by name or by magic bytes: gzip, zip anywhere, bzip2, xz, zstd, 7z,
 //     rar, zlib, lz4, .Z, lzip; brotli by name), whose content cannot be scanned
+//   - a file in a dist/ holds the axe-core accessibility scanner: a test tool (MPL-2.0, ADR-035) that is never shipped
+//   - a file in a dist/ holds the Istanbul coverage tool or code it has instrumented (ADR-043)
 //   - a dist/ (or anything in it) is a symlink, junction or other entry that is neither a regular
 //     file nor a directory (by lstat): the scan never follows it, but deploy tools upload the target
 //   - `gitleaks stdin` finds a key in the dist/ content (every file, binary or not, in sorted
@@ -108,6 +110,11 @@ const sortedEntries = (abs) =>
     a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
   );
 
+/** axe-core's licence banner, which bundlers keep, and names its source has whatever a minifier does. */
+const TEST_TOOL = /\baxe v\d+\.\d+\.\d+|axe-core|axe\._audit|dequeuniversity/;
+/** The Istanbul coverage tool, or the counters it writes into code it has instrumented. */
+const COVERAGE_TOOL = /__VITEST_COVERAGE__|__coverage__|@vitest\/coverage|istanbul-lib-/;
+
 /**
  * A dist/ entry that is a symlink, junction, FIFO, socket or device (S1.4 N8/N9 security review
  * N12). The scan never follows one, but wrangler's asset and Pages uploads stat each entry and
@@ -157,6 +164,16 @@ export function findHiders(root, rel) {
       } else if (hasAllowMarker(buf) || hasAllowMarker(wideText(buf))) {
         problems.push(
           `${childRel}: contains the inline allow marker, which makes gitleaks skip that line`,
+        );
+      }
+      if (TEST_TOOL.test(buf.toString('latin1'))) {
+        problems.push(
+          `${childRel}: contains axe-core, a test tool that is never shipped (ADR-035)`,
+        );
+      }
+      if (COVERAGE_TOOL.test(buf.toString('latin1'))) {
+        problems.push(
+          `${childRel}: contains the coverage tool or code it instrumented, never shipped (ADR-043)`,
         );
       }
     }

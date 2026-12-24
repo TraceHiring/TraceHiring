@@ -25,6 +25,80 @@ description = "Supabase secret API key (sb_secret_...)"
 regex = '''sb_secret_[A-Za-z0-9_-]{20,}'''
 keywords = ["sb_secret_"]
 
+# The next three are the shapes of the project's own most valuable secrets, which no default rule knows (audit A-024,
+# A-AUD-22). None has an entropy threshold. Each allowlist below names only text that cannot be a secret: a placeholder, or
+# the password that every local Supabase database has. scripts/test/gitleaks-config.test.mjs proves each shape with values
+# that it builds at run time.
+[[rules]]
+id = "postgres-url-password"
+description = "Postgres connection URL with its password"
+regex = '''(?i)postgres(?:ql)?://[^\s:/@"'`]*:([^\s@"'`]{6,})@[^\s:/?"'`]*'''
+secretGroup = 1
+keywords = ["postgres://", "postgresql://"]
+[[rules.allowlists]]
+description = "A placeholder in place of the password: ${NAME}, <password>, or the word itself"
+regexTarget = "secret"
+regexes = ['''^\$\{[A-Za-z_][A-Za-z0-9_.]*\}$''', '''^<[a-z -]+>$''', '''^password$''']
+[[rules.allowlists]]
+description = "Local databases of the documentation: the Supabase default, and the scratch container of the coverage notes"
+regexTarget = "match"
+regexes = ['''^postgresql://postgres:(?:postgres|scratch)@127\.0\.0\.1$''']
+
+# The private member "d" of a JSON Web Key, in JSON (also escaped inside a string) or as an object literal. The keyword makes
+# it count only beside "kty", so also in a key that is spread over several lines. A public key has no "d".
+[[rules]]
+id = "private-jwk"
+description = "JSON Web Key with its private member"
+regex = '''(?:^|[^A-Za-z0-9_$])d\\*["']?\s*:\s*\\*["'`]([A-Za-z0-9_-]{40,}={0,2})\\*["'`]'''
+secretGroup = 1
+keywords = ["kty"]
+
+# What only its name gives away: a pepper, a key-encryption key (both plain base64 or hex), and a database URL whose scheme
+# is missing or another one. The value stands behind the name in one of five ways: name = value or name: value,
+# name("value"), "name", "value" (two arguments), name: type = "value", and a name / value pair of YAML or JSON.
+[[rules]]
+id = "trace-named-secret"
+description = "Value under the name of one of the project's own secrets (a pepper, a KEK, a DB_URL with a password)"
+regex = '''(?i)(?:(?:PEPPER|KEK)[A-Z0-9_]{0,24}(?:\\*["'`]?\s*[:=]\s*\\*["'`]?|\((?:\\n|\s)*\\*["'`]|\\*["'`]\s*,(?:\\n|\s)*\\*["'`]|\s*:\s*[A-Z][A-Z<>\[\]|& ]{0,60}=(?:\\n|\s)*\\*["'`]|\\*["'`]?\s*,?\s*-?\s*\\*["'`]?value\\*["'`]?\s*:\s*\\*["'`]?)([A-Z0-9+/_-]{16,}={0,2})(?:[\s"'`\\,;)\]}]|$)|DB_URL\\*["'`]?\s*[:=]\s*\\*["'`]?(?:[a-z][a-z0-9+.-]*://)?[^\s:/@"'`]*:([^\s/@"'`][^\s@"'`]{5,})@)'''
+keywords = ["pepper", "kek", "db_url"]
+[[rules.allowlists]]
+# "No digit" is no sign of a name: one random 16-character pepper in 17 has none. So a name passes only when it says
+# itself what it names, in words of at most 12 letters: member_invite_pepper_empty, MEMBER_INVITE_PEPPER, devKekValue. The
+# binding type of the Workers is the one other name that occurs.
+description = "The secret's own name in place of its value, the binding type, or a placeholder"
+regexTarget = "secret"
+regexes = [
+  '''^(?:[a-z]{1,12}_)*(?:pepper|kek)(?:_[a-z]{1,12})*$''',
+  '''^(?:[A-Z]{1,12}_)*(?:PEPPER|KEK)(?:_[A-Z]{1,12})*$''',
+  '''^[a-z]{1,12}(?:[A-Z][a-z]{1,11})*(?:Pepper|Kek)(?:[A-Z][a-z]{1,11})*$''',
+  '''^SecretsStoreSecret$''',
+  '''^\$\{[A-Za-z_][A-Za-z0-9_.]*\}$''',
+  '''^<[a-z -]+>$''',
+  '''^password$''',
+]
+[[rules.allowlists]]
+description = "Local databases of the documentation, as above"
+regexTarget = "match"
+regexes = ['''(?i)DB_URL\\*["'`]?\s*[:=]\s*\\*["'`]?postgresql://postgres:(?:postgres|scratch)@$''']
+
+[[rules.allowlists]]
+# "name", "value" is also how two names stand in a list of names. Only in that form, and only names of environment variables.
+description = "The next name in a list of names"
+regexTarget = "match"
+regexes = ['''(?:PEPPER|KEK)[A-Z0-9_]{0,24}\\*["'`]\s*,(?:\\n|\s)*\\*["'`][A-Z]{2,12}(?:_[A-Z]{1,12})+["'`\\]$''']
+
+# A password that SQL text gives to a role. A placeholder is none.
+[[rules]]
+id = "sql-role-password"
+description = "Password of a database role in SQL"
+regex = '''(?i)\b(?:role|user)\b[^;\n]{0,120}\bpassword\s+'([^'\n]{6,})[']'''
+secretGroup = 1
+keywords = ["password"]
+[[rules.allowlists]]
+description = "A placeholder, or the two patterns that the tests of our own scripts look for"
+regexTarget = "secret"
+regexes = ['''^\$\{[^}]*\}$''', '''^<[a-z -]+>$''', '''^\[0-9a-f\]\{48\}$''', '''^\(SCRAM\[\^$''']
+
 # The Supabase publishable key is public by design (m0b H10, d1 §7.1): the staging recruiter bundle inlines it
 # as VITE_SUPABASE_PUBLISHABLE_KEY:`sb_publishable_...`, which generic-api-key flags (first staging dispatch,
 # Chat E2). Only a secret that is exactly a publishable key, and only for generic-api-key. sb_secret_ keys keep

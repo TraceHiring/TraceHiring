@@ -19,10 +19,26 @@
 // connectivity_policy is set once on INSERT and never updated (sessions_guard refuses a change). Each outage of the
 // authority block becomes one session_disconnects row (seq = index + 1; seconds computed here as the CHECK's floor;
 // workspace, test and label copied or defaulted by the database), ON CONFLICT DO NOTHING.
-import type { SessionAuthorityMirror } from '@trace/shared/contracts/candidate';
+//
+// M3b (specs/m3b-candidate-experience.md §3.4, §3.6): every message also writes the extra time (fixed from the insert on),
+// whether an accommodation applied and the device summary. A retake is inserted after its first attempt, which it names.
+// A withdrawal is the request, then the consent, always after the session row: the database derives its stage from that row.
+import type {
+  SessionAuthorityMirror,
+  SessionProgressMessage,
+} from '@trace/shared/contracts/candidate';
+import { monitoringLevelV1 } from '@trace/shared/device-policy';
+import type { DiaryMirror, NudgeMirror } from '@trace/shared/contracts/m3b';
 import type { SqlTx } from '@trace/shared/jobs';
+import type { Logger } from '@trace/shared/log';
+import type { z } from 'zod';
 import type { SessionItemInsert } from './draws.js';
+import { photoStorable } from './evidence.js';
+import type { VoiceMedia } from './voice.js';
 import type { LayoutItem, LayoutSection } from '../quality/layout.js';
+
+type Diary = z.infer<typeof DiaryMirror>;
+type Nudge = z.infer<typeof NudgeMirror>;
 
 // The columns a later mirror moves (never the pins, the start, the receipt or connectivity_policy: sessions_guard
 // refuses a change). $6 is the message's mirror_seq: the row moves only forward.
@@ -32,7 +48,11 @@ const UPDATE_SESSION =
   'credited_resumes = $9::int, stream_count = $10::int, outage_count = $11::int, outage_seconds_total = $12::int, ' +
   'chain_head = $13, chain_length = $14::int, last_event_seq = $15::bigint, ' +
   'suspended_at = $16::text::timestamptz, relogin_count = $17::int, outages_near_threshold = $18::int, ' +
-  'paused_edit_refusals = $19::int, nonce_mismatches = $20::int, clock_regressions = $21::int ' +
+  'paused_edit_refusals = $19::int, nonce_mismatches = $20::int, clock_regressions = $21::int, ' +
+  // Set once (sessions_guard): a message without them never clears what an earlier one brought. The extra time is not here.
+  'accommodation_applied = accommodation_applied or $22::boolean, device_policy = coalesce(device_policy, $23), ' +
+  'device_tier = coalesce(device_tier, $24::smallint), input_method = coalesce(input_method, $25), ' +
+  'monitoring_level = coalesce(monitoring_level, $26), withdrawn_at = $27::text::timestamptz ' +
   'where org_id = $1::uuid and id = $2::uuid and mirror_seq < $6::int';
 
 export const SQL = {
@@ -58,16 +78,18 @@ export const SQL = {
     'submit_kind, adult_confirmed_at_start, started_at, server_deadline_at, submitted_at, mirror_seq, receipt_ref, ' +
     'connectivity_policy, credited_seconds, credited_resumes, stream_count, outage_count, outage_seconds_total, ' +
     'chain_head, chain_length, last_event_seq, suspended_at, relogin_count, outages_near_threshold, ' +
-    'paused_edit_refusals, nonce_mismatches, clock_regressions) ' +
+    'paused_edit_refusals, nonce_mismatches, clock_regressions, extra_time_seconds, accommodation_applied, ' +
+    'device_policy, device_tier, input_method, monitoring_level, withdrawn_at) ' +
     'values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, true, $9::text::timestamptz, ' +
     '$10::text::timestamptz, $11::text::timestamptz, $12::int, $13, $14, $15::int, $16::int, $17::int, $18::int, ' +
-    '$19::int, $20, $21::int, $22::bigint, $23::text::timestamptz, $24::int, $25::int, $26::int, $27::int, $28::int) ' +
+    '$19::int, $20, $21::int, $22::bigint, $23::text::timestamptz, $24::int, $25::int, $26::int, $27::int, $28::int, ' +
+    '$29::int, $30::boolean, $31, $32::smallint, $33, $34, $35::text::timestamptz) ' +
     'on conflict (id) do nothing returning id::text as id',
   // A suspended row moves only to suspended (a tail mirror); a higher-seq in_progress message updates zero rows (a
   // no-op) instead of tripping the guard's "a suspended session stays suspended" (42501). $3 is the new state.
   updateSessionProgress:
     UPDATE_SESSION +
-    " and state not in ('submitted', 'auto_submitted') " +
+    " and state not in ('submitted', 'auto_submitted', 'withdrawn') " +
     "and (state <> 'suspended_awaiting_reschedule' or $3::text = 'suspended_awaiting_reschedule') " +
     'returning id::text as id',
   updateSessionFinal: UPDATE_SESSION + " and state = 'in_progress' returning id::text as id",
@@ -77,7 +99,8 @@ export const SQL = {
     'select id::text as id, invitation_id::text as invitation_id, mirror_seq::int as mirror_seq, state, ' +
     'test_version_id::text as test_version_id, ruleset_version_id::text as ruleset_version_id, ' +
     'consent_id::text as consent_id, (extract(epoch from started_at) * 1000)::float8 as started_ms, receipt_ref, ' +
-    'connectivity_policy from public.sessions where org_id = $1::uuid and id = $2::uuid',
+    'connectivity_policy, extra_time_seconds::int as extra_time_seconds ' +
+    'from public.sessions where org_id = $1::uuid and id = $2::uuid',
   // M3a DB-6: the outages of the authority block; the guard copies workspace_id and test_id, label is its default.
   insertDisconnects:
     'insert into public.session_disconnects (org_id, session_id, seq, started_at, ended_at, seconds, credited, ' +
@@ -104,9 +127,18 @@ export const SQL = {
     'x.nonce_sha256 from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, ' +
     'position int, served_at timestamptz, item_variant_id uuid, option_order jsonb, draw_seed_sha256 text, ' +
     'nonce_sha256 text) on conflict do nothing',
+  // M3b B-17, B-18: the one retake of a voice answer, in the place of its first attempt, which must be stored already.
+  insertRetakes:
+    'insert into public.session_items (org_id, session_id, section_id, item_version_id, position, served_at, ' +
+    'item_variant_id, nonce_sha256, attempt, retake_of, retake_reason) select $1::uuid, $2::uuid, x.section_id, ' +
+    'x.item_version_id, x.position, x.served_at, x.item_variant_id, x.nonce_sha256, 2, o.id, x.retake_reason ' +
+    'from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, position int, ' +
+    'served_at timestamptz, item_variant_id uuid, nonce_sha256 text, retake_of_item uuid, retake_reason text) ' +
+    'join public.session_items as o on o.org_id = $1::uuid and o.session_id = $2::uuid ' +
+    'and o.item_version_id = x.retake_of_item on conflict do nothing',
   itemsV2:
     'select id::text as id, item_version_id::text as item_version_id, section_id::text as section_id, ' +
-    'position::int as position, (served_at is not null) as served ' +
+    'position::int as position, attempt::int as attempt, (served_at is not null) as served ' +
     'from public.session_items where org_id = $1::uuid and session_id = $2::uuid',
   insertResponses:
     'insert into public.responses (org_id, session_id, session_item_id, answer_kind, final_text, final_choice, ' +
@@ -117,6 +149,39 @@ export const SQL = {
   insertMedia:
     'insert into public.media_objects (org_id, session_id, kind, r2_key, sha256, bytes, mime, blurred_on_device) ' +
     "values ($1::uuid, $2::uuid, 'start_photo', $3, $4, $5::int, 'image/jpeg', true) on conflict do nothing",
+  // One row per stored recording (B-38); the guard builds the key from the item row again and refuses any other.
+  insertVoice:
+    'insert into public.media_objects (org_id, session_id, kind, session_item_id, r2_key, sha256, bytes, mime, ' +
+    "duration_ms, complete) select $1::uuid, $2::uuid, 'voice_answer_audio', x.session_item_id, x.r2_key, x.sha256, " +
+    'x.bytes, x.mime, x.duration_ms, x.complete from jsonb_to_recordset($3::text::jsonb) as x(session_item_id uuid, ' +
+    'r2_key text, sha256 text, bytes int, mime text, duration_ms int, complete boolean) on conflict do nothing',
+  // Of the recordings just inserted or found: how many are stored with another hash or size (D3-DB-4).
+  voiceDiffers:
+    'select count(*)::int as n from jsonb_to_recordset($3::text::jsonb) as x(session_item_id uuid, sha256 text, ' +
+    'bytes int) join public.media_objects as m on m.org_id = $1::uuid and m.session_id = $2::uuid ' +
+    'and m.session_item_id = x.session_item_id where m.sha256 <> x.sha256 or m.bytes <> x.bytes',
+  insertDiary:
+    'insert into public.diary_entries (org_id, session_id, seq, kind, occurred_at) ' +
+    'select $1::uuid, $2::uuid, x.seq, x.kind, x.occurred_at from jsonb_to_recordset($3::text::jsonb) ' +
+    'as x(seq int, kind text, occurred_at timestamptz) on conflict do nothing',
+  insertNudges:
+    'insert into public.nudges (org_id, session_id, nudge_no, signal_key, shown_at, corrected_at) ' +
+    'select $1::uuid, $2::uuid, x.nudge_no, x.signal_key, x.shown_at, x.corrected_at ' +
+    'from jsonb_to_recordset($3::text::jsonb) as x(nudge_no smallint, signal_key text, shown_at timestamptz, ' +
+    'corrected_at timestamptz) on conflict do nothing',
+  // §3.6, W0-24: the request is the one fact everything asks for. Its stage, and its time when none is given, are the
+  // database's; a repeated request or consent is a no-op there.
+  withdrawalRequested:
+    'select 1 as one from public.withdrawal_requests where org_id = $1::uuid and invitation_id = $2::uuid',
+  insertWithdrawal:
+    'insert into public.withdrawal_requests (org_id, invitation_id, requested_at) ' +
+    'values ($1::uuid, $2::uuid, $3::text::timestamptz) on conflict do nothing',
+  insertWithdrawnConsent:
+    "insert into public.consents (org_id, invitation_id, event) values ($1::uuid, $2::uuid, 'withdrawn') " +
+    'on conflict do nothing',
+  withdrawInvitation:
+    "update public.invitations set status = 'withdrawn' where org_id = $1::uuid and id = $2::uuid " +
+    "and status in ('otp_verified', 'started')",
   insertReport:
     'insert into public.reports (org_id, session_id) values ($1::uuid, $2::uuid) on conflict do nothing',
   submitInvitation:
@@ -135,7 +200,7 @@ export interface InvitationLock {
 }
 
 export type SessionState =
-  'in_progress' | 'submitted' | 'auto_submitted' | 'suspended_awaiting_reschedule';
+  'in_progress' | 'submitted' | 'auto_submitted' | 'suspended_awaiting_reschedule' | 'withdrawn';
 
 /** The session-authority columns of a sessions row (spec m3a §4.2); the five context counters are rule 3 context. */
 export interface AuthorityColumns {
@@ -156,52 +221,50 @@ export interface AuthorityColumns {
   clockRegressions: number;
 }
 
-/** The policy a pre-M3a message (no authority block) was run under: conn-v1, the only one. */
-const LEGACY_POLICY = 'conn-v1';
+/** The columns of an authority block. */
+export const authorityColumns = (authority: SessionAuthorityMirror): AuthorityColumns => ({
+  connectivityPolicy: authority.policyId,
+  creditedSeconds: authority.creditedSeconds,
+  creditedResumes: authority.creditedResumes,
+  streamCount: authority.streamCount,
+  outageCount: authority.outageCount,
+  outageSecondsTotal: authority.outageSecondsSum,
+  chainHead: authority.chainHead,
+  chainLength: authority.chainLength,
+  lastEventSeq: authority.lastEventSeq,
+  suspendedAt: authority.suspendedAt,
+  reloginCount: authority.reloginCount,
+  outagesNearThreshold: authority.outagesNearThreshold,
+  pausedEditRefusals: authority.pausedEditRefusals,
+  nonceMismatches: authority.nonceMismatches,
+  clockRegressions: authority.clockRegressions,
+});
 
-/**
- * The columns of an authority block. A pre-M3a final message has none (OPEN-M3a-3): it reads as zero counters with
- * the message's own stream count and last event seq, no chain and no suspension.
- */
-export const authorityColumns = (
-  authority: SessionAuthorityMirror | undefined,
-  legacy: { streamCount: number; lastEventSeq: number },
-): AuthorityColumns =>
-  authority === undefined
-    ? {
-        connectivityPolicy: LEGACY_POLICY,
-        creditedSeconds: 0,
-        creditedResumes: 0,
-        streamCount: legacy.streamCount,
-        outageCount: 0,
-        outageSecondsTotal: 0,
-        chainHead: null,
-        chainLength: 0,
-        lastEventSeq: legacy.lastEventSeq,
-        suspendedAt: null,
-        reloginCount: 0,
-        outagesNearThreshold: 0,
-        pausedEditRefusals: 0,
-        nonceMismatches: 0,
-        clockRegressions: 0,
-      }
-    : {
-        connectivityPolicy: authority.policyId,
-        creditedSeconds: authority.creditedSeconds,
-        creditedResumes: authority.creditedResumes,
-        streamCount: authority.streamCount,
-        outageCount: authority.outageCount,
-        outageSecondsTotal: authority.outageSecondsSum,
-        chainHead: authority.chainHead,
-        chainLength: authority.chainLength,
-        lastEventSeq: authority.lastEventSeq,
-        suspendedAt: authority.suspendedAt,
-        reloginCount: authority.reloginCount,
-        outagesNearThreshold: authority.outagesNearThreshold,
-        pausedEditRefusals: authority.pausedEditRefusals,
-        nonceMismatches: authority.nonceMismatches,
-        clockRegressions: authority.clockRegressions,
-      };
+/** What every message of a session brings since M3b (spec m3b §3.4); never which accommodation applied (B-10). */
+export interface M3bColumns {
+  extraTimeSeconds: number;
+  accommodationApplied: boolean;
+  devicePolicy: string | null;
+  /** Null for a device whose check gave no tier; its level is then the lowest (E28). */
+  deviceTier: number | null;
+  inputMethod: string | null;
+  monitoringLevel: string | null;
+}
+
+/** The M3b columns of a message; one of an edge that does not send them yet has no extra time and no summary. */
+export const m3bColumns = (
+  message: Pick<SessionProgressMessage, 'extraTimeSeconds' | 'accommodationApplied' | 'device'>,
+): M3bColumns => {
+  const { device } = message;
+  return {
+    extraTimeSeconds: message.extraTimeSeconds ?? 0,
+    accommodationApplied: message.accommodationApplied ?? false,
+    devicePolicy: device?.policyId ?? null,
+    deviceTier: device === undefined || device.tier === 'unknown' ? null : device.tier,
+    inputMethod: device?.inputMethod ?? null,
+    monitoringLevel: device === undefined ? null : monitoringLevelV1(device.tier),
+  };
+};
 
 export interface SessionInsert {
   sessionId: string;
@@ -213,9 +276,12 @@ export interface SessionInsert {
   startedAt: string;
   deadlineAt: string;
   submittedAt: string | null;
+  /** Only with the state `withdrawn` (the sessions CHECK). */
+  withdrawnAt: string | null;
   mirrorSeq: number;
   receiptRef: string;
   authority: AuthorityColumns;
+  m3b: M3bColumns;
 }
 
 export interface StoredSession {
@@ -229,6 +295,7 @@ export interface StoredSession {
   started_ms: number;
   receipt_ref: string;
   connectivity_policy: string;
+  extra_time_seconds: number;
 }
 
 /** One outage of the authority block (its `seconds` is recomputed by the database from the two times). */
@@ -341,12 +408,19 @@ export const insertSession = async (
     a.pausedEditRefusals,
     a.nonceMismatches,
     a.clockRegressions,
+    s.m3b.extraTimeSeconds,
+    s.m3b.accommodationApplied,
+    s.m3b.devicePolicy,
+    s.m3b.deviceTier,
+    s.m3b.inputMethod,
+    s.m3b.monitoringLevel,
+    s.withdrawnAt,
   ]);
   return rows.length > 0;
 };
 
 /**
- * The conditional UPDATE of an existing row (higher mirror_seq only; `final` leaves only in_progress, a progress
+ * The conditional UPDATE of an existing row (higher mirror_seq only; `final` leaves only in_progress, a withdrawal too, a progress
  * mirror any state but a final one, and a suspended row only for suspended). True when it moved the row; false for a lower seq, a lost race or a row in a
  * state it may not leave.
  */
@@ -381,6 +455,12 @@ export const updateSession = async (
       a.pausedEditRefusals,
       a.nonceMismatches,
       a.clockRegressions,
+      s.m3b.accommodationApplied,
+      s.m3b.devicePolicy,
+      s.m3b.deviceTier,
+      s.m3b.inputMethod,
+      s.m3b.monitoringLevel,
+      s.withdrawnAt,
     ],
   );
   return rows.length > 0;
@@ -403,7 +483,8 @@ export const samePins = (row: StoredSession, s: SessionInsert): boolean =>
   row.consent_id === s.consentId &&
   Number(row.started_ms) === Date.parse(s.startedAt) &&
   row.receipt_ref === s.receiptRef &&
-  row.connectivity_policy === s.authority.connectivityPolicy;
+  row.connectivity_policy === s.authority.connectivityPolicy &&
+  row.extra_time_seconds === s.m3b.extraTimeSeconds;
 
 const FINAL_STATES: readonly string[] = ['submitted', 'auto_submitted'];
 export const isFinalState = (state: string): boolean => FINAL_STATES.includes(state);
@@ -461,6 +542,61 @@ export const upsertItems = async (
   return byItem;
 };
 
+interface StoredItem {
+  id: string;
+  item_version_id: string;
+  section_id: string;
+  position: number;
+  attempt: number;
+  served: boolean;
+}
+
+const readItemsV2 = (tx: SqlTx, orgId: string, sessionId: string): Promise<StoredItem[]> =>
+  tx.query<StoredItem>(SQL.itemsV2, [orgId, sessionId]);
+
+/** First attempts, then the retakes: a retake's row names the stored row it replaces. */
+const insertItemsV2 = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  rows: readonly SessionItemInsert[],
+): Promise<void> => {
+  const first = rows.filter((r) => r.retake === undefined);
+  const retakes = rows.flatMap(({ retake, ...row }) =>
+    retake === undefined
+      ? []
+      : [{ ...row, retake_of_item: retake.ofItem, retake_reason: retake.reason }],
+  );
+  if (first.length > 0) {
+    await tx.query(SQL.insertItemsV2, [orgId, sessionId, JSON.stringify(first)]);
+  }
+  if (retakes.length > 0) {
+    await tx.query(SQL.insertRetakes, [orgId, sessionId, JSON.stringify(retakes)]);
+  }
+};
+
+/** The stored rows must be exactly the message's (same place, attempt and served state); returns ids by item version. */
+const matchItemsV2 = (
+  stored: readonly StoredItem[],
+  rows: readonly SessionItemInsert[],
+): Map<string, string> => {
+  const byItem = new Map(stored.map((r) => [r.item_version_id, r]));
+  if (stored.length !== rows.length) throw new Error('mirror_items_mismatch');
+  for (const row of rows) {
+    const s = byItem.get(row.item_version_id);
+    if (s === undefined) throw new Error('mirror_items_not_stored');
+    if (
+      s.section_id !== row.section_id ||
+      s.position !== row.position ||
+      s.attempt !== (row.retake === undefined ? 1 : 2) ||
+      s.served !== (row.served_at !== null)
+    ) {
+      throw new Error('mirror_items_mismatch');
+    }
+  }
+  return new Map(stored.map((r) => [r.item_version_id, r.id]));
+};
+
 /**
  * Package v2: inserts the session's rows (once) and returns session_item ids by item version id. The stored rows
  * must be exactly the ones built from the message (same section, position and served state), else nothing commits.
@@ -473,30 +609,24 @@ export const upsertItemsV2 = async (
   sessionId: string,
   rows: readonly SessionItemInsert[],
 ): Promise<Map<string, string>> => {
-  if (rows.length > 0) {
-    await tx.query(SQL.insertItemsV2, [orgId, sessionId, JSON.stringify(rows)]);
-  }
-  const stored = await tx.query<{
-    id: string;
-    item_version_id: string;
-    section_id: string;
-    position: number;
-    served: boolean;
-  }>(SQL.itemsV2, [orgId, sessionId]);
-  const byItem = new Map(stored.map((r) => [r.item_version_id, r]));
-  if (stored.length !== rows.length) throw new Error('mirror_items_mismatch');
-  for (const row of rows) {
-    const s = byItem.get(row.item_version_id);
-    if (s === undefined) throw new Error('mirror_items_not_stored');
-    if (
-      s.section_id !== row.section_id ||
-      s.position !== row.position ||
-      s.served !== (row.served_at !== null)
-    ) {
-      throw new Error('mirror_items_mismatch');
-    }
-  }
-  return new Map(stored.map((r) => [r.item_version_id, r.id]));
+  await insertItemsV2(tx, orgId, sessionId, rows);
+  return matchItemsV2(await readItemsV2(tx, orgId, sessionId), rows);
+};
+
+/**
+ * The same for a suspended session (SR2-3), whose `suspend` and every `tail` message bring all of its rows: only the missing
+ * ones are inserted, because the guard counts a full draw before ON CONFLICT could skip a row that is there.
+ */
+export const addItemsV2 = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  rows: readonly SessionItemInsert[],
+): Promise<Map<string, string>> => {
+  const stored = new Set((await readItemsV2(tx, orgId, sessionId)).map((r) => r.item_version_id));
+  const missing = rows.filter((r) => !stored.has(r.item_version_id));
+  await insertItemsV2(tx, orgId, sessionId, missing);
+  return matchItemsV2(await readItemsV2(tx, orgId, sessionId), rows);
 };
 
 export const insertResponses = async (
@@ -517,6 +647,104 @@ export const insertMedia = async (
   photo: { key: string; sha256: string; bytes: number },
 ): Promise<void> => {
   await tx.query(SQL.insertMedia, [orgId, sessionId, photo.key, photo.sha256, photo.bytes]);
+};
+
+/**
+ * The start photo of a stage that reads no R2 (a suspension, a withdrawal): the row only says that a photo exists, for the
+ * candidate's own list and the deletion. One that no row can hold is left out and logged; what came with it is stored.
+ */
+export const insertReportedPhoto = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  photo: { key: string; sha256: string; bytes: number } | null | undefined,
+  log: Logger | undefined,
+): Promise<void> => {
+  if (photo === null || photo === undefined) return;
+  if (photoStorable(orgId, sessionId, photo)) await insertMedia(tx, orgId, sessionId, photo);
+  else log?.warn('mirror.photo_not_stored', { sessionId }, { orgId });
+};
+
+/**
+ * The recordings as media rows (voice.ts voiceMedia), each on the session item it answers. A row is kept as it was first
+ * stored; a later message that names another hash or size for it is logged, by ids only.
+ */
+export const insertVoice = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  sessionItem: ReadonlyMap<string, string>,
+  recordings: readonly VoiceMedia[],
+  log: Logger | undefined,
+): Promise<void> => {
+  if (recordings.length === 0) return;
+  const rows = recordings.map(({ itemVersionId, ...media }) => {
+    const id = sessionItem.get(itemVersionId);
+    if (id === undefined) throw new Error('mirror_items_not_stored');
+    return { session_item_id: id, ...media };
+  });
+  await tx.query(SQL.insertVoice, [orgId, sessionId, JSON.stringify(rows)]);
+  const [differs] = await tx.query<{ n: number }>(SQL.voiceDiffers, [
+    orgId,
+    sessionId,
+    JSON.stringify(rows),
+  ]);
+  if (differs?.n !== 0) log?.warn('mirror.recording_differs', { sessionId }, { orgId });
+};
+
+/** Diary entries (B-24) and nudges (B-26): the candidate's notes and our reminders, never a flag or a result input. */
+export const insertNotes = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  notes: { diary?: readonly Diary[] | undefined; nudges?: readonly Nudge[] | undefined },
+): Promise<void> => {
+  const diary = (notes.diary ?? []).map((d) => ({
+    seq: d.seq,
+    kind: d.kind,
+    occurred_at: d.occurredAt,
+  }));
+  const nudges = (notes.nudges ?? []).map((n) => ({
+    nudge_no: n.nudgeNo,
+    signal_key: n.key,
+    shown_at: n.shownAt,
+    corrected_at: n.endedAt,
+  }));
+  if (diary.length > 0) await tx.query(SQL.insertDiary, [orgId, sessionId, JSON.stringify(diary)]);
+  if (nudges.length > 0) {
+    await tx.query(SQL.insertNudges, [orgId, sessionId, JSON.stringify(nudges)]);
+  }
+};
+
+/** Whether each nudge holds the table's CHECK (it ends after it was shown), before anything is written. */
+export const nudgesValid = (nudges: readonly Nudge[]): boolean =>
+  nudges.every((n) => n.endedAt === null || Date.parse(n.endedAt) >= Date.parse(n.shownAt));
+
+/** Whether the candidate has withdrawn, at whatever stage (W0-24). */
+export const withdrawalRequested = async (
+  tx: SqlTx,
+  orgId: string,
+  invitationId: string,
+): Promise<boolean> => (await tx.query(SQL.withdrawalRequested, [orgId, invitationId])).length > 0;
+
+/** The request, then the consent (W0-24), both once; after the session row, which decides the stage. */
+export const recordWithdrawal = async (
+  tx: SqlTx,
+  orgId: string,
+  invitationId: string,
+  requestedAt: string | null,
+): Promise<void> => {
+  await tx.query(SQL.insertWithdrawal, [orgId, invitationId, requestedAt]);
+  await tx.query(SQL.insertWithdrawnConsent, [orgId, invitationId]);
+};
+
+/** The invitation of a session withdrawn during the test; one that is already closed keeps its status. */
+export const withdrawInvitation = async (
+  tx: SqlTx,
+  orgId: string,
+  invitationId: string,
+): Promise<void> => {
+  await tx.query(SQL.withdrawInvitation, [orgId, invitationId]);
 };
 
 export const insertReport = async (tx: SqlTx, orgId: string, sessionId: string): Promise<void> => {

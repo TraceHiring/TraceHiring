@@ -9,6 +9,7 @@
 //   4. The stored key versions must be the ciphertexts' (DB-B3-8). The template (its id must be the planned one; a
 //      newer release retries, not final, B3-SR-4), the org's contacts key(s), unwrap (cached ≤ 300 s), decrypt the
 //      name and the email in memory.
+//      M3b (specs/m3b-candidate-experience.md §3.5): an extra_time message takes the reminder's path everywhere below.
 //   5. invite / reschedule only: a fresh 256-bit link token; render (in memory).
 //   6. Wait for the (org, channel) send slot (≤ MAX_SEND_WAIT_MS; a longer wait books nothing and defers through the
 //      Queue, SEC-B3-2). A delivery enqueued longer than LEASE_BUDGET_MS ago acks as `claim_expiring` and rotates and

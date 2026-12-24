@@ -38,6 +38,8 @@ export interface QueueHandlerDeps {
    * run on every tick beside the sweeps. Absent: not run (stream B3 wires it).
    */
   messagesClaim?: ((env: Env) => Promise<unknown>) | undefined;
+  /** The extra-time decisions and reminders (M3b §3.5), run on every tick beside the sweeps. Absent: not run. */
+  extraTimeSla?: ((env: Env) => Promise<unknown>) | undefined;
   /** Where log lines go. Defaults to the logger's own sink (console). Tests inject their own. */
   sink?: ((line: string) => void) | undefined;
 }
@@ -88,11 +90,12 @@ export const createQueueHandlers = (deps: QueueHandlerDeps): QueueHandlers => ({
         log,
       });
     };
-    const { draftSweep, messagesClaim } = deps;
+    const { draftSweep, messagesClaim, extraTimeSla } = deps;
     const run = allOrFirstError([
       mirrorSweep(),
       ...(draftSweep === undefined ? [] : [draftSweep(env)]),
       ...(messagesClaim === undefined ? [] : [messagesClaim(env)]),
+      ...(extraTimeSla === undefined ? [] : [extraTimeSla(env)]),
     ]);
     // The invocation stays alive until every task ends. The rejection is not swallowed: awaiting
     // `run` hands it to the error-reporting wrapper, so a failed sweep is reported once.

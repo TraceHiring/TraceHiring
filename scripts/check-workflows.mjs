@@ -48,6 +48,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_VARS } from './check-deploy-vars.mjs';
+import { CHECKED_DIR } from './lib/report-secrets.mjs';
 
 // ===================== YAML subset parser =====================
 
@@ -557,18 +558,36 @@ export const DEPLOY_ENVIRONMENT = 'staging';
 export const DEPLOY_CONCURRENCY = 'deploy-staging';
 /**
  * DC-D9 and the Linux half of DC-D6 (specs/d1-demo-slice.md §7.1, §8): the local E2E stack
- * (scripts/e2e-local.mjs) runs in its own job on a manual dispatch with run_e2e, or on a pull
- * request from a d1/** branch (the draft PR from d1/integration), never on every PR, to spare the
- * free CI minutes. It holds no secret and no environment (the general rules), and its artifact is
- * only the Playwright report and test results (synthetic data), kept at most 7 days.
+ * (scripts/e2e-local.mjs) runs in its own job. It is a required check on main, and GitHub counts a
+ * skipped required check as passed (M3A-REV-17). So it runs on every pull request, whatever its base
+ * (a changed base starts no new run) or its repository, on every push of a milestone branch and on every
+ * manual dispatch (their commit can be the head of a pull request; no input steers it);
+ * never on a push to main. It holds no secret and no environment (the general rules), and its artifact
+ * is only the checked Playwright report and test results (synthetic data), kept at most 7 days.
  */
 export const E2E_JOB = 'e2e-local';
-export const E2E_IF =
-  "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/') && github.event.pull_request.head.repo.full_name == github.repository";
+export const E2E_IF = "github.event_name != 'push' || github.ref != 'refs/heads/main'";
 export const E2E_MAX_MINUTES = 25;
 export const E2E_RUNNER = 'ubuntu-24.04';
-export const E2E_ARTIFACT_PATHS = Object.freeze(['e2e/playwright-report', 'e2e/test-results']);
+/**
+ * D1-SEC-3 (d): only the folder that scripts/lib/report-secrets.mjs fills with the reports it read and found clean of the
+ * run's secrets. Without that check the folder does not exist, so an unchecked report cannot be uploaded.
+ */
+export const E2E_ARTIFACT_PATHS = Object.freeze([CHECKED_DIR]);
 export const E2E_ARTIFACT_MAX_DAYS = 7;
+/**
+ * The end of run_e2e_staging's description, which GitHub shows to whoever starts the workflow: e2e-staging uploads its
+ * results without the check that E2E_ARTIFACT_PATHS stands for, so that input is off by default.
+ */
+export const E2E_STAGING_WARNING =
+  'Do not run on staging before the report check covers this job (M8 register R-41).';
+/** Every input of a manual start and its default. */
+const DISPATCH_INPUTS = Object.freeze({
+  run_e2e: true,
+  run_e2e_staging: false,
+  run_m2_bulk: false,
+  run_m3a_chaos: false,
+});
 const E2E_RUN = /^\s*node scripts\/e2e-local\.mjs --ci\s*$/;
 
 /**
@@ -594,7 +613,7 @@ const E2E_M3A_CHAOS_RUN = /^\s*node scripts\/e2e-local\.mjs --ci --pg-fault-prox
 
 /**
  * d1 §7.1, AT-D1, AT-D20 (stream R5): the slice spec against staging. It runs after deploy-staging,
- * only on a manual dispatch from d1/** or milestone/** in this repository with run_e2e (the dispatch
+ * only on a manual dispatch from d1/** or milestone/** in this repository with run_e2e and run_e2e_staging (the dispatch
  * half of DEPLOY_IF: never a push, never a pull request), in the staging environment, which holds
  * the E2E credentials. Its steps are pinned: checkout, setup, the Chromium cache and install, the
  * preflight (the public contract only, no secret), the Playwright step (the only one holding the six
@@ -603,7 +622,7 @@ const E2E_M3A_CHAOS_RUN = /^\s*node scripts\/e2e-local\.mjs --ci --pg-fault-prox
  */
 export const E2E_STAGING_JOB = 'e2e-staging';
 export const E2E_STAGING_IF =
-  "github.event_name == 'workflow_dispatch' && inputs.run_e2e && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'";
+  "github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'";
 export const E2E_STAGING_MAX_MINUTES = 25;
 export const E2E_STAGING_PREFLIGHT_CMD = 'pnpm e2e:staging:preflight';
 export const E2E_STAGING_RUN_CMD =
@@ -1871,6 +1890,11 @@ const LOCAL_STACK_JOBS = Object.freeze([
   }),
 ]);
 
+/** The keys a local-stack job may have. environment, container and services are refused with a reason of their own. */
+const LOCAL_STACK_JOB_KEYS = Object.freeze(
+  'if runs-on timeout-minutes permissions steps name environment container services'.split(' '),
+);
+
 function checkE2eLocal(doc, file, out) {
   for (const spec of LOCAL_STACK_JOBS) checkLocalStackJob(doc, file, out, spec);
 }
@@ -1902,22 +1926,53 @@ function checkLocalStackJob(doc, file, out, spec) {
   if (runs.length !== 1 || !spec.run.test(runs[0].run) || runs[0].if !== undefined) {
     out.push(v(file, where, `${name} must run exactly ${spec.cmd} in one step with no if:`));
   }
-  steps.forEach((s, i) => {
-    if (!isObj(s) || typeof s.uses !== 'string' || !/^actions\/upload-artifact@/i.test(s.uses)) {
-      return;
+  for (const key of Object.keys(j)) {
+    if (!LOCAL_STACK_JOB_KEYS.includes(key)) {
+      out.push(
+        v(file, where, `${name} may not set ${key}: (it could reach the reports, D1-SEC-3)`),
+      );
     }
-    const w = isObj(s.with) ? s.with : {};
-    const paths =
-      typeof w.path === 'string'
-        ? w.path
-            .split(/\r?\n/)
-            .map((p) => p.trim())
-            .filter((p) => p !== '')
-        : [];
+  }
+  // D1-SEC-3: the raw reports lie on the runner beside the checked ones. So the steps are these six kinds and nothing
+  // else, each with nothing but what it needs: no step can take a report anywhere but the upload of the checked folder.
+  const stack = steps.indexOf(runs[0]);
+  let uploads = 0;
+  steps.forEach((s, i) => {
+    const at = `${where}.steps[${i}]`;
+    const uses = isObj(s) && typeof s.uses === 'string' ? s.uses : '';
+    const w = isObj(s) && isObj(s.with) ? s.with : {};
+    const only = (...keys) => Object.keys(s).every((k) => k === 'name' || keys.includes(k));
+    const upload = /^actions\/upload-artifact@/i.test(uses);
+    if (upload) uploads += 1;
+    const known =
+      isObj(s) &&
+      (upload
+        ? only('uses', 'if', 'with') &&
+          normExpr(s.if ?? '') === 'always()' &&
+          Object.keys(w).every((k) => ['name', 'path', 'retention-days'].includes(k)) &&
+          i > stack &&
+          uploads === 1
+        : /^actions\/checkout@/i.test(uses)
+          ? only('uses', 'with')
+          : uses === './.github/actions/setup'
+            ? only('uses')
+            : /^actions\/cache@/i.test(uses)
+              ? only('uses', 'with') && sameEnv(w, E2E_BROWSER_CACHE)
+              : (s.run?.trim?.() === E2E_CHROMIUM_CMD || i === stack) && only('run'));
+    if (!known) {
+      out.push(
+        v(
+          file,
+          at,
+          `${name} may only run its pinned steps, with nothing added to them: checkout, ./.github/actions/setup, the Playwright browser cache, ${E2E_CHROMIUM_CMD}, ${spec.cmd} and then one upload with if: always() (D1-SEC-3)`,
+        ),
+      );
+    }
+    if (!upload) return;
+    const paths = artifactPaths(w);
     const days = w['retention-days'];
     const ok =
-      paths.length > 0 &&
-      paths.every((p) => E2E_ARTIFACT_PATHS.includes(p)) &&
+      JSON.stringify(paths) === JSON.stringify(E2E_ARTIFACT_PATHS) &&
       typeof days === 'number' &&
       Number.isInteger(days) &&
       days >= 1 &&
@@ -1926,7 +1981,7 @@ function checkLocalStackJob(doc, file, out, spec) {
       out.push(
         v(
           file,
-          `${where}.steps[${i}]`,
+          at,
           `${name} artifacts must be only ${E2E_ARTIFACT_PATHS.join(' and ')}, kept at most ${E2E_ARTIFACT_MAX_DAYS} days (retention-days; synthetic data only)`,
         ),
       );
@@ -1935,35 +1990,30 @@ function checkLocalStackJob(doc, file, out, spec) {
 }
 
 /**
- * The e2e jobs read inputs.run_e2e (on by default), e2e-m2-bulk reads inputs.run_m2_bulk (off by default, M2 R5-28)
- * and e2e-m3a-chaos reads inputs.run_m3a_chaos (off by default, M3a A-25); the dispatch declares exactly those three
- * boolean inputs.
+ * e2e-staging reads inputs.run_e2e (on by default) and inputs.run_e2e_staging (off by default, R-41), e2e-m2-bulk reads
+ * inputs.run_m2_bulk (off by default, M2 R5-28) and e2e-m3a-chaos reads inputs.run_m3a_chaos (off by default, M3a A-25);
+ * the dispatch declares exactly those four boolean inputs. e2e-local reads none: it runs on every dispatch.
  */
 function checkRunE2eInput(doc, file, out) {
   const wd = isObj(doc.on) ? doc.on.workflow_dispatch : undefined;
   const inputs = isObj(wd) && isObj(wd.inputs) ? wd.inputs : undefined;
-  const input = (key) => (inputs !== undefined && isObj(inputs[key]) ? inputs[key] : undefined);
-  const runE2e = input('run_e2e');
-  const runBulk = input('run_m2_bulk');
-  const runChaos = input('run_m3a_chaos');
+  const wrong = Object.entries(DISPATCH_INPUTS).some(([key, on]) => {
+    const input = inputs?.[key];
+    return !isObj(input) || input.type !== 'boolean' || input.default !== on;
+  });
   if (
-    inputs === undefined ||
-    Object.keys(inputs).length !== 3 ||
-    runE2e === undefined ||
-    runE2e.type !== 'boolean' ||
-    runE2e.default !== true ||
-    runBulk === undefined ||
-    runBulk.type !== 'boolean' ||
-    runBulk.default !== false ||
-    runChaos === undefined ||
-    runChaos.type !== 'boolean' ||
-    runChaos.default !== false
+    wrong ||
+    Object.keys(inputs).length !== Object.keys(DISPATCH_INPUTS).length ||
+    !String(inputs.run_e2e_staging.description).endsWith(E2E_STAGING_WARNING)
   ) {
+    const want = Object.entries(DISPATCH_INPUTS).map(
+      ([key, on]) => `${key} (type: boolean, default: ${on})`,
+    );
     out.push(
       v(
         file,
         'on.workflow_dispatch',
-        'workflow_dispatch must declare exactly three inputs, run_e2e (type: boolean, default: true), run_m2_bulk (type: boolean, default: false) and run_m3a_chaos (type: boolean, default: false)',
+        `workflow_dispatch must declare exactly four inputs, ${want.slice(0, -1).join(', ')} and ${want.at(-1)}; the description of run_e2e_staging must end with: ${E2E_STAGING_WARNING}`,
       ),
     );
   }

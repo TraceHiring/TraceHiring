@@ -4,7 +4,8 @@
 // - Only the variables §3.2 allows (the migration CHECK's list) render; the subject takes the subset its CHECK allows.
 //   `{{otp}}` never renders here (no OTP has an outbound_messages row), and any other `{{`/`}}` is refused.
 // - An invite or a reschedule must carry `{{invite_url}}`; a reminder must not (reminders carry no link, R2-4).
-// - Times render in IST (UTC+05:30, no DST) by arithmetic, so every runtime gives the same text.
+// - Times render in IST (UTC+05:30, no DST) by arithmetic, so every runtime gives the same text, with the day and month
+//   names of the template's language (M3b B-42). An `extra_time` message (M3b §3.5) is like a reminder: it has no link.
 // - Every value is made one line (control and line-separator characters become spaces) and is text-escaped into a
 //   fixed HTML skeleton; the plain-text part carries the same text unescaped. The link is the only anchor.
 // - Every failure is the one constant RENDER_FAILED (no value is ever quoted).
@@ -18,7 +19,7 @@ export const EQUIPMENT_NOTE = 'a laptop or desktop computer with a webcam';
 /** The subject's longest length (Messaging v2 MESSAGE_LIMITS.subject). */
 export const SUBJECT_MAX = 200;
 
-export type RenderPurpose = 'invite' | 'reminder' | 'reschedule';
+export type RenderPurpose = 'invite' | 'reminder' | 'reschedule' | 'extra_time';
 
 export interface RenderTemplate {
   /** message_templates.language: the HTML `lang`. */
@@ -40,7 +41,7 @@ export interface RenderFacts {
   /** drives.deadline_at (epoch ms). */
   deadlineAt: number;
   durationSeconds: number;
-  /** `${origin}/i#<token>` for an invite or a reschedule; null for a reminder. */
+  /** `${origin}/i#<token>` for an invite or a reschedule; null for a reminder or an extra_time message. */
   inviteUrl: string | null;
 }
 
@@ -83,28 +84,58 @@ const fail = (): never => {
   throw new Error(RENDER_FAILED);
 };
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+interface TimeWords {
+  days: string;
+  months: string;
+  /** Between the day name and the date. */
+  comma: string;
+  /** {{starts_at_ist}} of an open-window drive. */
+  anyTimeBefore: (deadline: string) => string;
+}
+const ENGLISH: TimeWords = {
+  days: 'Sun Mon Tue Wed Thu Fri Sat',
+  months: 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec',
+  comma: '',
+  anyTimeBefore: (deadline) => `Any time before ${deadline}`,
+};
+/**
+ * As Unicode CLDR writes a Hindi date, with the months in full. "am", "pm" and "IST" stay as they are there: they leave no
+ * doubt which midnight a deadline means. A draft like every Hindi text, until a native reviewer approves it (F-M3b-6).
+ */
+const HINDI: TimeWords = {
+  days: 'रवि सोम मंगल बुध गुरु शुक्र शनि',
+  months: 'जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर',
+  comma: ',',
+  anyTimeBefore: (deadline) => `${deadline} से पहले कभी भी`,
+};
+const wordsOf = (language: string): TimeWords => (language === 'hi' ? HINDI : ENGLISH);
 const IST_OFFSET_MS = 330 * 60_000;
 
-/** `Tue 3 Nov 2026, 1:30 am IST` for an epoch-ms instant (minutes; seconds are dropped). */
-export const formatIst = (epochMs: number): string => {
+/**
+ * `Tue 3 Nov 2026, 1:30 am IST` for an epoch-ms instant (minutes; seconds are dropped); in Hindi
+ * `मंगल, 3 नवंबर 2026, 1:30 am IST`. Any other language reads English.
+ */
+export const formatIst = (epochMs: number, language = 'en'): string => {
   if (typeof epochMs !== 'number' || !Number.isFinite(epochMs)) fail();
   const d = new Date(epochMs + IST_OFFSET_MS);
   const h = d.getUTCHours();
   const hour = h % 12 === 0 ? 12 : h % 12;
   const minutes = String(d.getUTCMinutes()).padStart(2, '0');
   const half = h < 12 ? 'am' : 'pm';
-  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hour}:${minutes} ${half} IST`;
+  const { days, months, comma } = wordsOf(language);
+  const day = `${days.split(' ')[d.getUTCDay()]}${comma} ${d.getUTCDate()}`;
+  const month = months.split(' ')[d.getUTCMonth()];
+  return `${day} ${month} ${d.getUTCFullYear()}, ${hour}:${minutes} ${half} IST`;
 };
 
 /** One line: control, line-separator and paragraph-separator characters become spaces; then trimmed. */
-const oneLine = (value: string): string => value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').trim();
+export const oneLine = (value: string): string =>
+  value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').trim();
 
 /** The first word of a (one-line) name. */
 export const firstNameOf = (fullName: string): string => oneLine(fullName).split(/\s+/u)[0] ?? '';
 
-const escapeHtml = (s: string): string =>
+export const escapeHtml = (s: string): string =>
   s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -132,17 +163,17 @@ const tokenise = (template: string, allowed: readonly string[]): Token[] => {
   return out;
 };
 
-const valuesOf = (f: RenderFacts): Record<Variable, string> => {
+const valuesOf = (f: RenderFacts, language: string): Record<Variable, string> => {
   const firstName = firstNameOf(f.fullName);
   if (firstName === '') fail();
   if (!Number.isInteger(f.durationSeconds) || f.durationSeconds <= 0) fail();
-  const deadline = formatIst(f.deadlineAt);
+  const deadline = formatIst(f.deadlineAt, language);
   let startsAt: string;
   if (f.driveMode === 'scheduled') {
     if (f.startsAt === null) fail();
-    startsAt = formatIst(f.startsAt as number);
+    startsAt = formatIst(f.startsAt as number, language);
   } else {
-    startsAt = `Any time before ${deadline}`;
+    startsAt = wordsOf(language).anyTimeBefore(deadline);
   }
   const linked = f.purpose === 'invite' || f.purpose === 'reschedule';
   if (linked !== (f.inviteUrl !== null)) fail();
@@ -158,6 +189,12 @@ const valuesOf = (f: RenderFacts): Record<Variable, string> => {
   };
 };
 
+/** The fixed HTML skeleton of every email; `inner` is escaped already. */
+export const emailHtml = (lang: string, title: string, inner: string): string =>
+  `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>` +
+  '<body style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a">' +
+  `${inner}</body></html>`;
+
 const cut = (s: string, max: number): string => {
   const chars = [...s];
   return chars.length <= max ? s : `${chars.slice(0, max - 1).join('')}…`;
@@ -171,7 +208,7 @@ export const renderMessage = (template: RenderTemplate, facts: RenderFacts): Ren
   const usesLink = body.some((t) => 'variable' in t && t.variable === 'invite_url');
   const linked = facts.purpose === 'invite' || facts.purpose === 'reschedule';
   if (usesLink !== linked) fail();
-  const values = valuesOf(facts);
+  const values = valuesOf(facts, template.language);
 
   const subject = cut(
     oneLine(subjectTokens.map((t) => ('literal' in t ? t.literal : values[t.variable])).join('')),
@@ -191,9 +228,5 @@ export const renderMessage = (template: RenderTemplate, facts: RenderFacts): Ren
     .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
     .join('');
   const lang = /^[a-z]{2}$/.test(template.language) ? template.language : 'en';
-  const bodyHtml =
-    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>` +
-    '<body style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a">' +
-    `${inner}</body></html>`;
-  return { subject, bodyText, bodyHtml };
+  return { subject, bodyText, bodyHtml: emailHtml(lang, subject, inner) };
 };

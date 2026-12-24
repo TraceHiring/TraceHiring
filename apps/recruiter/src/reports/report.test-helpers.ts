@@ -13,6 +13,7 @@ export const META: ReportMetaResponse = {
     testName: 'Synthetic backend test',
     testVersion: 2,
     submittedAt: '2026-10-19T10:00:00.000Z',
+    withdrawnAt: null,
     receiptRefPrefix: 'ABCD1234',
     noticeHashPrefix: 'a1b2c3d4',
   },

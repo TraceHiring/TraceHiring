@@ -6,6 +6,7 @@
 // = min(iat + 5,460, na + 60) at the schema maxima, 1,800 s for D1 rows and resumes, session_grant_exp at consent and
 // at each grant, never moved for `submitted`, and the start window of sessionGrant. Synthetic data only.
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
+import { VOICE_POLICY_V1 } from '@trace/shared/voice-policy';
 import { describe, expect, it } from 'vitest';
 import { TV } from './candidate.test-helpers.js';
 import { base64UrlDecode, base64UrlEncode, utf8 } from './encoding.js';
@@ -258,12 +259,20 @@ describe('verifyCandidateToken (api re-verify, §4.2)', () => {
     );
   });
 
-  it('AT-M2-25 verifier caps: lobby 5,460 s, portal 1,800 s, session unchanged (R5-66 f)', async () => {
+  it('AT-M2-25, AT-M3b-09 verifier caps: lobby 5,460 s, portal 1,800 s, session 18,000 s (B-14)', async () => {
     const { signer, keys } = await setup();
     expect(LOBBY_TTL_SECONDS).toBe(1800);
     expect(LOBBY_VERIFY_CAP_SECONDS).toBe(5460);
     expect(PORTAL_TTL_SECONDS).toBe(1800);
-    expect(SESSION_TTL_CAP_SECONDS).toBe(10_800);
+    expect(SESSION_TTL_CAP_SECONDS).toBe(18_000);
+    const session = (seconds: number) =>
+      signCandidateToken(signer, claimsFor('session', NOW, NOW + seconds));
+    await expect(
+      verifyCandidateToken(await session(18_000), keys, 'session', NOW),
+    ).resolves.toBeDefined();
+    await expect(verifyCandidateToken(await session(18_001), keys, 'session', NOW)).rejects.toThrow(
+      /^token_invalid$/,
+    );
     const lobbyAtCap = await signCandidateToken(
       signer,
       claimsFor('lobby', NOW, NOW + LOBBY_VERIFY_CAP_SECONDS),
@@ -478,39 +487,54 @@ describe('session_grant_exp and the start window (R5-63, R5-66 a, b; AT-M2-09, A
   });
 });
 
-// AT-M3a-16, api half (specs/m3a-session-authority.md A-9, SR-15, SEC-12): no session-token re-issue in M3a, so the
-// token sessionGrant mints must outlive the latest moment the SessionDO can still accept a request: the start bounds
-// started_at - iat <= delta = 60 s, credit adds at most creditMax, and the deadline has a 60 s grace. With
-// exp = iat + min(duration + 3,600, 10,800): exp - (D_max + 60 s) >= 3,600 - 1,800 - 60 - delta = 1,680 s > 0.
-describe('the session token outlives the latest deadline (AT-M3a-16, A-9)', () => {
+// AT-M3a-16 and AT-M3b-09, api half (m3a A-9; m3b B-14, B-20): no session-token re-issue is built, so the token sessionGrant
+// mints must outlive the latest moment the SessionDO can still accept a request: the start bounds started_at - iat <= delta
+// = 60 s, credit adds at most creditMax, the deadline has a 60 s grace, and voice uploads settle for 900 s more. With
+// exp = iat + min(duration + extra + 3,600, 18,000): exp - (D_max + 60 + 900) >= 3,600 - 1,800 - 960 - delta = 780 s > 0.
+describe('the session token outlives the latest upload (AT-M3a-16, AT-M3b-09, B-14)', () => {
   const DELTA_SECONDS = 60;
   const GRACE_SECONDS = 60;
+  const CASES = [60, 7200].flatMap((d) => [0, 25, 100].map((g) => [d, g] as const));
 
-  it.each([60, 7200])('duration %i s: exp - (D_max + 60 s) >= 1,680 s', async (duration) => {
+  it.each(CASES)('duration %i s with +%i %%: 780 s to spare', async (duration, pct) => {
     const ctx = await m2Setup();
     const tv = ctx.fake.testVersions.get(TV);
     if (tv === undefined) throw new Error('no test version');
     tv.totalTimeSeconds = duration;
     const inv = ctx.fake.addInvitation();
     const lobby = await toConsented(ctx, inv.id);
+    if (pct > 0) {
+      ctx.fake.extraTime.set(inv.id, {
+        choice: 'ask',
+        requestedPct: pct === 25 ? 25 : 100,
+        policyMaxPct: 0,
+        status: 'approved',
+        grantedPct: pct,
+        decisionDueAt: null,
+        rescheduleUsed: false,
+      });
+    }
     const out = await grant(ctx, lobby.lobbyToken);
     expect(out.durationSeconds).toBe(duration);
+    const extra = (duration * pct) / 100;
+    expect(out.extraTimeSeconds).toBe(extra);
     const c = claimsOf(out.sessionToken);
     const iat = Number(c.iat);
     const exp = Number(c.exp);
-    expect(exp - iat).toBe(Math.min(duration + 3600, SESSION_TTL_CAP_SECONDS));
+    expect(exp - iat).toBe(duration + extra + 3600);
     // The latest start the DO accepts for this grant, then every credited second the policy allows.
     const startedAtMax = iat + DELTA_SECONDS;
-    const deadlineMax = startedAtMax + duration + CONNECTIVITY_POLICY_V1.creditMaxSeconds;
-    const margin = exp - (deadlineMax + GRACE_SECONDS);
-    expect(margin).toBeGreaterThanOrEqual(3600 - 1800 - 60 - DELTA_SECONDS);
-    expect(margin).toBe(1680);
+    const deadlineMax = startedAtMax + duration + extra + CONNECTIVITY_POLICY_V1.creditMaxSeconds;
+    const margin = exp - (deadlineMax + GRACE_SECONDS + VOICE_POLICY_V1.voiceUploadGraceSeconds);
+    expect(margin).toBe(780);
   });
 
-  it('the policy and caps the inequality rests on', () => {
+  it('the policies and caps the inequality rests on', () => {
     expect(CONNECTIVITY_POLICY_V1.creditMaxSeconds).toBe(1800);
-    expect(SESSION_TTL_CAP_SECONDS).toBe(10_800);
-    // 7,200 s is the longest test (§4.2 durationMinutes <= 120): the cap is never what shortens a token below the bound.
-    expect(Math.min(7200 + 3600, SESSION_TTL_CAP_SECONDS)).toBe(SESSION_TTL_CAP_SECONDS);
+    expect(VOICE_POLICY_V1.voiceUploadGraceSeconds).toBe(900);
+    expect(SESSION_TTL_CAP_SECONDS).toBe(18_000);
+    // 7,200 s is the longest test (§4.2 durationMinutes <= 120) and 100 % the most extra time: the cap never shortens a
+    // token below the bound.
+    expect(7200 * 2 + 3600).toBe(SESSION_TTL_CAP_SECONDS);
   });
 });

@@ -1,23 +1,26 @@
 // Fakes for the seam of buffer/types.ts, for the screen tests: a device that keeps the events in memory (no
 // encryption) and a small recovery in the order of W2-8 (attach, carry every older stream, attach again). The real
 // modules have their own tests; the integration test runs the screens with them. Synthetic data only.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
-import { isSuspendedView, type ApiFailure } from './api';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
+import { isSuspendedView, sessionOver, type ApiFailure, type SessionOver } from './api';
 import { attachTimed, attachWaitMs } from './attach';
 import type { BufferStatus, OpenBuffer, Recover, Recovered, StreamTail } from './buffer/types';
 import { isEdit } from './buffer/seal';
+import { createParts } from './parts';
 import type { SessionDeps } from './session-deps';
+import { fakeOpenVoice } from './voice/fake-voice.test-helpers';
+import type { VoiceUpload } from './voice/types';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** One browser's storage: it outlives a page. `log` lists what the buffers did, in order. */
 export const fakeDevice = () => {
-  const stores = new Map<string, Map<string, readonly ClientEvent[]>>();
+  const stores = new Map<string, Map<string, readonly ClientEventV3[]>>();
   const log: string[] = [];
   const listeners = new Set<(status: BufferStatus) => void>();
   let status: BufferStatus = 'saving';
   const storeOf = (sessionId: string) => {
-    const store = stores.get(sessionId) ?? new Map<string, readonly ClientEvent[]>();
+    const store = stores.get(sessionId) ?? new Map<string, readonly ClientEventV3[]>();
     stores.set(sessionId, store);
     return store;
   };
@@ -42,7 +45,7 @@ export const fakeDevice = () => {
         else storeOf(sessionId).set(streamId, events);
       },
       async stored() {
-        return [...(stores.get(sessionId) ?? new Map<string, readonly ClientEvent[]>())].map(
+        return [...(stores.get(sessionId) ?? new Map<string, readonly ClientEventV3[]>())].map(
           ([streamId, events]): StreamTail => ({ streamId, events }),
         );
       },
@@ -65,9 +68,21 @@ export const fakeDevice = () => {
       },
     };
   };
+  /** What the recordings of this device say (M3b). */
+  const upload = {
+    now: { kind: 'none' } as VoiceUpload,
+    listeners: new Set<(upload: VoiceUpload) => void>(),
+    set(next: VoiceUpload) {
+      upload.now = next;
+      for (const listener of [...upload.listeners]) listener(next);
+    },
+  };
   return {
     stores,
     log,
+    upload,
+    /** The code behind `deleteVoice` cannot be loaded. */
+    failDelete: false,
     openBuffer,
     setStatus(next: BufferStatus) {
       status = next;
@@ -87,14 +102,13 @@ const retried = (f: ApiFailure) => f.code === 'network' || f.status === 503 || f
  */
 export const fakeRecover: Recover = async (deps) => {
   const { api, sessionToken, mayRun } = deps;
-  const end = (why: 'superseded' | 'invalid' | 'network'): Recovered => ({
+  const end = (why: SessionOver | 'network'): Recovered => ({
     kind: 'end',
     why,
     refused: 0,
   });
-  const endOf = (f: ApiFailure) =>
-    end(f.code === 'superseded' ? 'superseded' : f.code === 'unexpected' ? 'network' : 'invalid');
-  let memory: Map<string, readonly ClientEvent[]> | undefined;
+  const endOf = (f: ApiFailure) => end(f.code === 'unexpected' ? 'network' : sessionOver(f.code));
+  let memory: Map<string, readonly ClientEventV3[]> | undefined;
   const over = new Set<string>();
   let attached = deps.attached;
   let announced = false;
@@ -134,7 +148,7 @@ export const fakeRecover: Recover = async (deps) => {
     attached = null; // whatever happens below, the next round starts with a fresh view
     carrying: for (const [streamId, all] of todo) {
       let events = all;
-      const keep = (next: readonly ClientEvent[]) => {
+      const keep = (next: readonly ClientEventV3[]) => {
         events = next;
         mine.set(streamId, next);
         return buffer.sync({ streamId, events: next });
@@ -170,9 +184,29 @@ export const fakeRecover: Recover = async (deps) => {
 };
 
 export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
+  parts: createParts(),
   openBuffer: device.openBuffer,
-  deleteStaleStores: async () => {
-    device.log.push('stale');
+  deleteStaleStores: async (own) => {
+    device.log.push(own === null ? 'stale' : `stale:not:${own}`);
   },
   recover: fakeRecover,
+  deleteVoice: async (sessionId) => {
+    if (device.failDelete) throw new Error('chunk');
+    device.log.push(`voice:delete:${sessionId}`);
+  },
+  openVoice: fakeOpenVoice(device),
+});
+
+/** The props of the test screen that a test of something else does not look at (M3b). */
+export const testDefaults = () => ({
+  consent: null,
+  helpOpen: false,
+  voices: {
+    ...{ open: async () => null, openAtLast: async () => null, known: () => undefined },
+    startRefused: () => undefined,
+    upload: () => ({ kind: 'none' }) as const,
+    subscribe: () => () => undefined,
+    wipe: async () => undefined,
+    close: () => undefined,
+  },
 });

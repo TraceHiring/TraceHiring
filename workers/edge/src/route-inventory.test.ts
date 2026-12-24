@@ -1,5 +1,5 @@
 // AT-M2-22, edge part (specs/m2-scheduling-invites.md R5-37; CLAUDE.md rules 2, 4, 6): the edge serves exactly this
-// list of method and path, the two M2 portal routes included, and no route path or verb that could reject, decide,
+// list of method and path, the four portal routes included, and no route path or verb that could reject, decide,
 // confirm, overturn, appeal, notify or shortlist. The one exception is D1's `GET /v1/lobby/notice` (the candidate's
 // privacy notice before consent), pinned exactly so no other path can use the word. Parameter names are normalised
 // to `:p`; the `/v1/*` middleware (noStore, candidateCors) and the shared `*` handlers are left out.
@@ -15,6 +15,13 @@ const ALLOWED = [
   'GET /v1/lobby/notice',
   'POST /v1/lobby/consent',
   'PUT /v1/lobby/photo',
+  // M3b §7.1
+  'POST /v1/lobby/netcheck',
+  'POST /v1/lobby/accommodations',
+  'POST /v1/lobby/extra-time/start-now',
+  'POST /v1/lobby/withdraw',
+  'POST /v1/session/withdraw',
+  'PUT /v1/session/voice/:p/:p/:p',
   'POST /v1/session/start',
   'POST /v1/session/attach',
   'POST /v1/session/buffer-key',
@@ -25,6 +32,9 @@ const ALLOWED = [
   // M2 R5-24: the portal routes (Bearer `portal` only).
   'GET /v1/portal/slots',
   'POST /v1/portal/reschedule',
+  // M3b §7.1: the status page.
+  'GET /v1/portal/status',
+  'POST /v1/portal/withdraw',
 ].sort();
 
 const FORBIDDEN = /reject|decision|decide|confirm|overturn|appeal|notice|shortlist/i;
@@ -44,7 +54,7 @@ const routes = () =>
   ].sort();
 
 describe('edge route inventory (AT-M2-22, R5-37)', () => {
-  it('serves exactly the allow-list, the two portal routes included', () => {
+  it('serves exactly the allow-list, the four portal routes included', () => {
     expect(routes()).toEqual(ALLOWED);
   });
 

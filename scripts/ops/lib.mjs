@@ -268,7 +268,7 @@ export function runSql({ url, sql, vars }, deps) {
 export const describeFailure = (r) =>
   r.sqlstate ? `${r.why} (SQLSTATE ${r.sqlstate})` : `${r.why} (no SQLSTATE; check the connection)`;
 
-const CREATE_ORG_SQL = `select private.create_org(:'p_name', :'p_slug', :'p_kind'::public.org_kind, :'p_owner'::uuid, :'p_display', :'p_rid'::uuid);\n`;
+const CREATE_ORG_SQL = `select private.create_org(:'p_name', :'p_slug', :'p_kind'::public.org_kind, :'p_owner'::uuid, :'p_display', :'p_rid'::uuid, p_grievance_contact => nullif(:'p_grievance', ''));\n`;
 const ADD_MEMBER_SQL = `select private.add_member(:'p_org'::uuid, :'p_user'::uuid, :'p_roles'::public.org_role[], :'p_display', :'p_rid'::uuid);\n`;
 const LOOKUP_USER_SQL = `select id from auth.users where email = :'p_email';\n`;
 
@@ -295,6 +295,7 @@ export function createOrg(args, url, deps) {
           p_owner: args.ownerUserId,
           p_display: args.displayName,
           p_rid: args.requestId,
+          p_grievance: args.grievanceContact ?? '',
         },
       },
       deps,

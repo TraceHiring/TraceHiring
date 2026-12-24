@@ -8,9 +8,16 @@ const scheme = ['postgres', 'ql'].join('');
 const urlOn = (host: string): string => `${scheme}://synthetic_user:synthetic_pw@${host}/postgres`;
 
 describe('operatorUrl (local database only)', () => {
-  it('with no override it is the local stack on 127.0.0.1:54322', () => {
-    expect(new URL(operatorUrl({})).host).toBe('127.0.0.1:54322');
-    expect(new URL(operatorUrl({ JOBS_TEST_DB_URL: '' })).host).toBe('127.0.0.1:54322');
+  it('is the shared local stack only when that is asked for by name (scripts/test-rls.mjs)', () => {
+    expect(new URL(operatorUrl({ JOBS_TEST_DB_SHARED: '1' })).host).toBe('127.0.0.1:54322');
+    const own = urlOn('127.0.0.1:54401');
+    expect(operatorUrl({ JOBS_TEST_DB_SHARED: '1', JOBS_TEST_DB_URL: own })).toBe(own);
+  });
+
+  it('without an address it stops before any connection, so nobody writes to the shared stack by mistake', () => {
+    for (const env of [{}, { JOBS_TEST_DB_URL: '' }, { JOBS_TEST_DB_SHARED: 'yes' }]) {
+      expect(() => operatorUrl(env)).toThrow(/^db-test: set JOBS_TEST_DB_URL to your own server$/);
+    }
   });
 
   it.each(['127.0.0.1:54322', 'localhost:5432', 'LOCALHOST:5432'])(

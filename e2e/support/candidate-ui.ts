@@ -302,7 +302,7 @@ export interface Notice {
 export const OUTCOME_WORDS =
   /\b(scores?|bands?|clear|review|strong concern|integrity|quality|rank(ed|ing)?|rating|percent(age)?|pass(ed)?|fail(ed)?|shortlist(ed)?|rejected?|flags?|flagged)\b|%/i;
 
-/** The screens of apps/candidate, driven the way a person does (labels from apps/candidate/src/copy.ts). */
+/** The screens of apps/candidate, driven the way a person does (labels from the copy.ts files of apps/candidate/src). */
 export class CandidateUi {
   readonly page: Page;
   readonly net: NetworkWatch;
@@ -377,13 +377,13 @@ export class CandidateUi {
     await this.button('Continue').click();
   }
 
-  /** "I am 18 or older": returns the notice the edge sent, after checking the screen shows exactly that text. */
+  /** "Yes, 18 or older": returns the notice the edge sent, after checking the screen shows exactly that text. */
   async declareAdult(): Promise<Notice> {
     const noticeResponse = this.page.waitForResponse(
       (r) => new URL(r.url()).pathname === '/v1/lobby/notice' && r.request().method() === 'GET',
     );
-    await this.button('I am 18 or older').click();
-    await expect(this.heading('What we record and why')).toBeVisible();
+    await this.button('Yes').click();
+    await expect(this.heading('Before you start: exactly what is recorded')).toBeVisible();
     const res = await noticeResponse;
     expect(res.status()).toBe(200);
     const notice = (await res.json()) as Notice;
@@ -394,10 +394,12 @@ export class CandidateUi {
     return notice;
   }
 
-  /** "I am under 18": the neutral blocked screen. */
+  /** "No", confirmed once (F-M3b-11): the neutral blocked screen. */
   async declareMinor(): Promise<void> {
-    await this.button('I am under 18').click();
-    await expect(this.heading('You cannot take this test')).toBeVisible();
+    await this.button('No').click();
+    await expect(this.heading('You said you are under 18. Is that correct?')).toBeVisible();
+    await this.button('Yes').click();
+    await expect(this.heading('You can’t take this test')).toBeVisible();
   }
 
   /** Agrees to the notice; the consent request names it; no camera call before its response. */
@@ -407,18 +409,38 @@ export class CandidateUi {
     const consentRequest = this.page.waitForRequest(
       (r) => new URL(r.url()).pathname === '/v1/lobby/consent' && r.method() === 'POST',
     );
-    await this.page.getByLabel('I have read this notice and I agree').check();
+    await this.page.getByLabel('I have read this notice and agree').check();
     await this.button('Agree and continue').click();
     const sent = (await consentRequest).postDataJSON() as Record<string, unknown>;
     expect(sent).toEqual({
+      language: 'en',
       noticeVersionId: notice.noticeVersionId,
       renderedSha256: notice.renderedSha256,
       accepted: true,
     });
-    await expect(this.heading('Start photo')).toBeVisible();
+    await expect(this.heading('Check your device')).toBeVisible();
     await waitUntil('the consent response', 10_000, () => this.net.state.consentStatus !== null);
     expect(this.net.state.consentStatus).toBe(200);
     expect((await cameraRecord(this.page)).calls).toHaveLength(0);
+  }
+
+  /** M3b §3.1: the device check, then the rules with nothing declared; the photo step follows. */
+  async toPhoto(): Promise<void> {
+    await this.checkDevice();
+    await this.acceptRules();
+  }
+
+  /** "Continue" is there whatever the check found. */
+  async checkDevice(): Promise<void> {
+    await expect(this.heading('Check your device')).toBeVisible();
+    await this.button('Continue').click();
+    await expect(this.heading('Test rules')).toBeVisible();
+  }
+
+  async acceptRules(): Promise<void> {
+    await this.page.getByLabel('I have read the rules').check();
+    await this.button('Continue').click();
+    await expect(this.heading('Start photo')).toBeVisible();
   }
 
   /** Camera on, photo, "Use this photo": the upload is accepted and every camera track is stopped. */
@@ -442,7 +464,7 @@ export class CandidateUi {
     const body = request.postDataBuffer();
     if (body === null) throw new Error('the photo request has no body');
     const headers = await request.allHeaders();
-    await expect(this.heading('Test rules')).toBeVisible();
+    await expect(this.heading('Ready to start')).toBeVisible();
     const media = await cameraRecord(this.page);
     expect(media.tracks.length).toBeGreaterThan(0);
     expect(media.tracks.every((t) => t.readyState === 'ended')).toBe(true);
@@ -455,9 +477,11 @@ export class CandidateUi {
     };
   }
 
-  /** Reads the rules and starts; the timer runs and question 1 is shown. Waits for the start answer. */
+  /**
+   * "Start test" after the photo; the timer runs and question 1 is shown. Waits for the start answer and for the question itself: its
+   * number is on the page before it, and a test that cuts the line in between would wait for it for ever (CI run 51505005136).
+   */
   async startTest(items: number): Promise<StartAnswer> {
-    await this.page.getByLabel('I have read the rules').check();
     this.net.state.start = null;
     await this.button('Start test').click();
     await expect(this.page.getByTestId('timer')).toBeVisible();
@@ -465,6 +489,7 @@ export class CandidateUi {
     await waitUntil('the session start answer', 10_000, () => this.net.state.start !== null);
     const start = this.net.state.start;
     if (start === null) throw new Error('no session start answer');
+    await expect(this.page.getByText('Loading the question…', { exact: true })).toHaveCount(0);
     return start;
   }
 
@@ -536,7 +561,7 @@ export class CandidateUi {
       this.page.getByRole('heading', { level: 2, name: 'Submit your test?' }),
     ).toBeVisible();
     await this.button('Yes, submit now').click();
-    await expect(this.heading('Test submitted')).toBeVisible();
+    await expect(this.heading('Your test is submitted')).toBeVisible();
     const receipt = this.page.getByTestId('receipt-ref');
     await expect(receipt).toBeVisible();
     const ref = (await receipt.textContent()) ?? '';
@@ -547,13 +572,13 @@ export class CandidateUi {
 }
 
 // ---- M2 drive invitations: schedule, self-reschedule and start window (M2 BUILD 4 lead decision L9) -------------
-// Role + exact text from apps/candidate/src/copy.ts `schedule`, `manage`, `rules` (startBetween, startUntil,
+// Role + exact text from apps/candidate/src/schedule/copy.ts and i18n/common.ts (startBetween, startUntil,
 // outsideWindow) and the screens that render them: schedule/ScheduleStep.tsx, reschedule/RescheduleStep.tsx,
 // steps/OtpStep.tsx, steps/RulesStep.tsx. A change to that copy is a change here. Not yet exercised by an M2 E2E: the
 // local stack has no seam that hands a spec a drive invitation's link (the link token is only in the sent message),
 // so these wait for that seam (deferred, BUILD 4 summary).
 
-/** The candidate copy of M2 drive invitations, verbatim (apps/candidate/src/copy.ts). */
+/** The candidate copy of M2 drive invitations, verbatim (apps/candidate/src/schedule/copy.ts). */
 export const DRIVE_COPY = {
   waitTitle: 'Your test is not open yet',
   checkAgain: 'Check again',

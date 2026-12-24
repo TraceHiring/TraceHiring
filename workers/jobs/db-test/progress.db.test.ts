@@ -26,6 +26,7 @@ import {
   openHarness,
   type Harness,
 } from './harness.js';
+import { authority } from '../src/mirror/authority.test-helpers.js';
 
 let h: Harness;
 let f: OrgFixture;
@@ -38,28 +39,6 @@ const q = async (text: string, params: readonly (string | number)[]): Promise<Ro
 
 const STARTED = '2026-10-15T09:00:00.000Z';
 const at = (ms: number) => new Date(Date.parse(STARTED) + ms).toISOString();
-
-const authority = (patch: Partial<SessionAuthorityMirror> = {}): SessionAuthorityMirror => ({
-  policyId: 'conn-v1',
-  creditedSeconds: 0,
-  creditedResumes: 0,
-  reloginCount: 0,
-  amnestyRelogins: 0,
-  streamCount: 1,
-  outageCount: 0,
-  outageSecondsSum: 0,
-  outagesNearThreshold: 0,
-  pausedEditRefusals: 0,
-  nonceMismatches: 0,
-  clockRegressions: 0,
-  chainHead: 'e'.repeat(64),
-  chainLength: 1,
-  lastEventSeq: 0,
-  suspendedAt: null,
-  outages: [],
-  tails: [],
-  ...patch,
-});
 
 const outage = (
   fromMs: number,
@@ -478,17 +457,6 @@ describe('final mirror over a progress row (AT-M3a-11)', () => {
     await mirror(s, finalOf(s, 2));
     expect(await progress(progressOf(s))).toBe('noop');
     expect(await sessionRow(s.session)).toMatchObject({ state: 'submitted', mirror_seq: 2 });
-  });
-
-  it('a pre-M3a final (no authority block) over an in_progress row is refused, nothing written', async () => {
-    const s = await seed();
-    await progress(progressOf(s));
-    const row = await sessionRow(s.session);
-    await expect(mirror(s, { ...s.message, mirrorSeq: 2 })).rejects.toThrow(
-      /^mirror_authority_missing$/,
-    );
-    expect(await sessionRow(s.session)).toEqual(row);
-    expect(await invitationStatus(s)).toBe('started');
   });
 
   it('a final over a suspended row is refused, nothing written (suspended is terminal in M3a)', async () => {

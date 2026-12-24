@@ -9,6 +9,7 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
+    "@axe-core/playwright": "catalog:",
     "@playwright/test": "catalog:",
     "@trace/config": "workspace:*",
     "@types/node": "catalog:",

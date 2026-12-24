@@ -25,6 +25,7 @@ const InvitationStatus = z.enum([
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn',
 ]);
 const AssignableRole = z.enum(['org_owner', 'admin', 'recruiter', 'reviewer']);
 
@@ -245,6 +246,8 @@ export const InvitationListResponse = z.strictObject({
       status: InvitationStatus,
       createdAt: time(),
       expiresAt: time(),
+      // M3b W2-5: when the candidate withdrew, for staff; null otherwise. The status is not changed by it.
+      withdrawnAt: time().nullable(),
     }),
   ),
 });
@@ -254,12 +257,20 @@ export const InvitationListResponse = z.strictObject({
 const resultQuality = () =>
   z.discriminatedUnion('state', [
     z.strictObject({ state: z.literal('pending') }),
+    // M3b W1-1: a test with spoken answers. M5 keeps the state for test versions published before it, which are never
+    // scored (W2-14). A neutral state: no number, no cutoff mark.
+    z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
+    // M3b W2-10: the candidate withdrew, so the api sends no score and no cutoff mark, whether there was one or not.
+    z.strictObject({ state: z.literal('withheld'), reason: z.literal('withdrawn') }),
     z.strictObject({ state: z.literal('ready'), score: percent(), belowCutoff: z.boolean() }),
   ]);
 const resultRowShape = () => ({
   reportId: uuid(),
   label: z.string().regex(/^Candidate [1-9][0-9]{0,8}$/),
   submittedAt: time(),
+  // M3b W1-12: when the candidate withdrew, for staff; null otherwise (RLS shows a reviewer none). Never a rejection,
+  // a reason or a filter (rules 1 and 2).
+  withdrawnAt: time().nullable(),
   quality: resultQuality(),
 });
 
@@ -300,6 +311,7 @@ export const ReportMetaResponse = z.strictObject({
     testName: z.string().min(1).max(200),
     testVersion: posInt(),
     submittedAt: time(),
+    withdrawnAt: time().nullable(),
     receiptRefPrefix: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{1,8}$/),
     noticeHashPrefix: z.string().regex(/^[0-9a-f]{1,64}$/),
   }),
@@ -318,6 +330,7 @@ export const ReportMetaResponse = z.strictObject({
 
 export const QualityCard = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('pending') }),
+  z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
   z.strictObject({
     state: z.literal('ready'),
     score: z.int().min(0).max(100),
@@ -355,6 +368,9 @@ const entryShapeOk = (e: {
 
 export const IntegrityCard = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('pending') }),
+  // M3b W2-11: a test with spoken answers has no Answer Quality result, and rule 6 shows integrity only after one. M5
+  // keeps the state for test versions published before it (W2-14).
+  z.strictObject({ state: z.literal('not_ready'), reason: z.literal('voice_answers') }),
   z.strictObject({ state: z.literal('not_used_below_cutoff') }),
   z.strictObject({
     state: z.literal('ready'),
@@ -451,7 +467,15 @@ export const OutboxListResponse = z.strictObject({
       id: uuid(),
       createdAt: time(),
       // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31, B1 first reviews, decision a).
-      kind: z.enum(['invite', 'otp', 'reminder', 'reschedule']),
+      // M3b: the candidate's extra-time news and the staff's reminder about a waiting request.
+      kind: z.enum([
+        'invite',
+        'otp',
+        'reminder',
+        'reschedule',
+        'extra_time',
+        'extra_time_reminder',
+      ]),
       candidateLabel: z.string().regex(/^Candidate [1-9][0-9]{0,8}$/),
       bodyText: z.string().max(5000),
     }),

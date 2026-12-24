@@ -84,6 +84,19 @@ describe('POST …/tests/:testId/publish', () => {
     expect(s.bucket.puts).toEqual([`packages/${s.versionId}.json`]);
   });
 
+  it('refuses to publish while the notice has no grievance contact, and writes nothing (M3b B-31)', async () => {
+    const s = await setup();
+    const [policies] = rowsOf(s.db, 'org_policies');
+    if (policies === undefined) throw new Error('fixture');
+    policies.grievance_contact = null;
+    const res = await s.publish();
+    expect(res.status).toBe(422);
+    expect(await errorCode(res)).toBe('notice_contact_missing');
+    expect(s.bucket.objects.size).toBe(0);
+    policies.grievance_contact = 'grievance@example.test';
+    expect((await s.publish()).status).toBe(200);
+  });
+
   it('refuses a version whose cutoff is missing or out of range with 422 cutoff_required', async () => {
     for (const cutoff of [null, 101, -1]) {
       const s = await setup();

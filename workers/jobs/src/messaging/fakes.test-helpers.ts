@@ -23,6 +23,7 @@ export const OTHER_ORG = '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d02';
 export const INVITATION = '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d11';
 export const TEMPLATE_INVITE = '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d21';
 export const TEMPLATE_REMINDER = '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d22';
+export const TEMPLATE_EXTRA_TIME = '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d24';
 export const TEMPLATE_RESCHEDULE = '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d23';
 export const ORIGIN = 'https://candidate.example.test';
 
@@ -47,7 +48,7 @@ export interface FakeMessage {
   id: string;
   orgId: string;
   invitationId: string;
-  purpose: 'invite' | 'reminder' | 'reschedule';
+  purpose: 'invite' | 'reminder' | 'reschedule' | 'extra_time';
   channel: 'email';
   templateId: string;
   idempotencyKey: string;
@@ -137,12 +138,20 @@ export const templates = (): TemplateRow[] => [
     bodyTemplate:
       'Hello {{candidate_first_name}},\n\nWhen: {{starts_at_ist}}\nUse the link in your invitation email.',
   },
+  {
+    id: TEMPLATE_EXTRA_TIME,
+    version: 1,
+    language: 'en',
+    subjectTemplate: 'News about your {{test_name}} test',
+    bodyTemplate: 'Hello {{candidate_first_name}},\n\nThere is news about your request.',
+  },
 ];
 
 const TEMPLATE_OF: Record<FakeMessage['purpose'], string> = {
   invite: TEMPLATE_INVITE,
   reminder: TEMPLATE_REMINDER,
   reschedule: TEMPLATE_RESCHEDULE,
+  extra_time: TEMPLATE_EXTRA_TIME,
 };
 
 /** The world clock's start (epoch ms). */

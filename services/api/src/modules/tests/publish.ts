@@ -13,6 +13,7 @@
 // the one it read (R2 `onlyIf`); the winner rewrites the frozen bytes after its UPDATE, which moves the upload time,
 // so a write prepared before that rewrite is refused. A refused write is 409 and never touches the version.
 import { PublishTestRequest, PublishTestResponse } from '@trace/shared/contracts/d1';
+import { z } from 'zod';
 import { sha256Hex } from '../candidate/encoding.js';
 import {
   VERSION_COLS,
@@ -27,6 +28,7 @@ import {
 import { answer } from './http.js';
 import {
   RestError,
+  eq,
   isSnapshotConflict,
   orgFail,
   restErrorCode,
@@ -136,6 +138,13 @@ export const publishDraft = async (
   const draft = await findVersion(ctx.rest, orgId, testId, req.testVersionId);
   if (draft?.status !== 'draft') return orgFail('conflict');
   if (!cutoffValid(draft.quality_cutoff)) return orgFail('cutoff_required');
+  // M3b B-31: said here, to the person who can act, and not first to a candidate who cannot consent.
+  const [policies] = parseRows(
+    z.object({ grievance_contact: z.string().nullable() }),
+    await ctx.rest.select('org_policies', { select: 'grievance_contact', org_id: eq(orgId) }),
+  );
+  if (policies === undefined) return orgFail('unavailable');
+  if (policies.grievance_contact === null) return orgFail('notice_contact_missing');
   const content = await loadContent(ctx.rest, orgId, draft.id);
   const ruleset = await findRuleset(ctx.rest, orgId, draft.ruleset_version_id);
   if (usesM1(ruleset, content.sections, content.items)) {

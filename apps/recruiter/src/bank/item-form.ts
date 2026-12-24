@@ -1,7 +1,12 @@
 // The item editor's model (specs/m1-test-authoring.md §6.2, §6.3). A form of text fields becomes a BankItemDraft, or
 // a list of problems by path. The parameter spec is only described here: the api parses its expressions and
 // generates the variants; this app never evaluates one.
-import { BankItemDraft, type BankItemDetail, type ItemFormat } from '@trace/shared/contracts/m1';
+import {
+  BankItemDraft,
+  VOICE_ITEM_LIMITS,
+  type BankItemDetail,
+  type ItemFormat,
+} from '@trace/shared/contracts/m1';
 
 export interface OptionRow {
   id: string;
@@ -39,6 +44,11 @@ export interface ItemForm {
   options: OptionRow[];
   keyOptionId: string;
   rubricVersionId: string;
+  /** A voice question's two times in seconds, as typed (M3b B-15). */
+  prepSeconds: string;
+  maxAnswerSeconds: string;
+  /** The question language (M3b B-41). '' is English not named: what an absent value means to the api. */
+  language: '' | 'en' | 'hi';
   skillKey: string;
   difficulty: string;
   media: MediaRow[];
@@ -83,6 +93,9 @@ export function emptyItemForm(format: ItemFormat = 'mcq'): ItemForm {
     options: twoOptions(),
     keyOptionId: '',
     rubricVersionId: '',
+    prepSeconds: String(VOICE_ITEM_LIMITS.prepSeconds.default),
+    maxAnswerSeconds: String(VOICE_ITEM_LIMITS.maxAnswerSeconds.default),
+    language: '',
     skillKey: '',
     difficulty: '',
     media: [],
@@ -97,11 +110,19 @@ export function formFromDetail(detail: BankItemDetail): ItemForm {
   const base: ItemForm = {
     ...emptyItemForm(content.format),
     stem: content.stem,
+    language: content.language ?? '',
     skillKey: content.skillKey,
     difficulty: String(content.difficulty),
     media: (content.media ?? []).map((m) => ({ key: m.key, alt: m.alt })),
   };
   if (content.format === 'written') return { ...base, rubricVersionId: content.rubricVersionId };
+  if (content.format === 'voice') {
+    return {
+      ...base,
+      prepSeconds: String(content.prepSeconds),
+      maxAnswerSeconds: String(content.maxAnswerSeconds),
+    };
+  }
   const spec = content.paramSpec;
   return {
     ...base,
@@ -203,12 +224,20 @@ function wire(form: ItemForm, errors: FieldError[]): Record<string, unknown> {
     stem: form.stem,
     skillKey: form.skillKey.trim(),
     difficulty: decimalOrText(form.difficulty),
+    ...(form.language === '' ? {} : { language: form.language }),
     ...(form.media.length > 0
       ? { media: form.media.map((m) => ({ key: m.key.trim(), alt: m.alt })) }
       : {}),
   };
   if (form.format === 'written') {
     return { ...common, rubricVersionId: form.rubricVersionId.trim() };
+  }
+  if (form.format === 'voice') {
+    return {
+      ...common,
+      prepSeconds: wholeOrText(form.prepSeconds),
+      maxAnswerSeconds: wholeOrText(form.maxAnswerSeconds),
+    };
   }
   return {
     ...common,
@@ -269,6 +298,15 @@ const CUSTOM: Readonly<Record<string, string>> = {
   'reserved name': 'That name is reserved. Use another.',
 };
 
+const seconds = (what: string, limits: { min: number; max: number }): string =>
+  `${what} is a whole number from ${String(limits.min)} to ${String(limits.max)} seconds.`;
+/** What differs on a voice question (M3b B-15): a shorter prompt and its two times. */
+const VOICE_MESSAGES: Readonly<Record<string, string>> = {
+  stem: `Write the question (1 to ${String(VOICE_ITEM_LIMITS.stemMax)} characters).`,
+  prepSeconds: seconds('Preparation time', VOICE_ITEM_LIMITS.prepSeconds),
+  maxAnswerSeconds: seconds('Answer time', VOICE_ITEM_LIMITS.maxAnswerSeconds),
+};
+
 function messageFor(path: string, code: string, message: string): string {
   if (code === 'custom') {
     const fixed = CUSTOM[message];
@@ -288,7 +326,8 @@ export function toDraft(form: ItemForm): DraftResult {
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       const path = issue.path.map(String).join('.');
-      errors.push({ path, message: messageFor(path, issue.code, issue.message) });
+      const voice = form.format === 'voice' ? VOICE_MESSAGES[path] : undefined;
+      errors.push({ path, message: voice ?? messageFor(path, issue.code, issue.message) });
     }
   }
   return { ok: false, errors };

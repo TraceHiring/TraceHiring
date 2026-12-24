@@ -17,6 +17,8 @@
 // reschedules A->B and B->A, both blocked behind a holder's row locks on the slots and released together, repeated
 // (no deadlock).
 // M3a (A-18, DB-10): two consents of one invitation at once (a double click); the second waits and changes nothing.
+// M3b (AT-M3b-39): the ends of one extra-time request, a withdrawal against the session row, the final mirror and the scoring
+// worker, and two reminder runs.
 // Rows are committed and left behind until the next db reset: per run a running count-1 drafting job with
 // one in_review AI draft, a cancelled import job, and a seat drive with one invitation and its planned messages,
 // each in its own org-conc-* org; the two R2-22 scenarios add two more orgs (seat drives with open uploads, one held
@@ -24,6 +26,7 @@
 // claim_due_messages(now(), 1000) of a later run takes. Nothing later in
 // scripts/test-rls.mjs reads them; a future sweep over running drafting jobs across orgs must skip
 // org-conc-* orgs (database review Info 5).
+import { readFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isEntryPoint } from './lib/cli.mjs';
@@ -38,6 +41,25 @@ export const LEVELS = Object.freeze(['read committed', 'repeatable read']);
 // checks run after this script). After SET ROLE the session has only the worker's privileges, and
 // private.is_operator() is false (session_user is not postgres).
 export const WORKER_USER = 'supabase_admin';
+
+const LOCAL_TARGET = Object.freeze({ container: LOCAL_DB_CONTAINER, database: 'postgres' });
+/**
+ * The server the races run on: the local stack, or a throwaway one of docs/progress/m3b-wave0-drafts/scratch.mjs with
+ *   TRACE_RACE_DB=m3b_<name>/work node scripts/test-concurrency-local.mjs --scratch
+ * Only such a server can be named, never in CI, and only with the flag: test-rls.mjs passes none, so a variable left in the
+ * shell fails the gate instead of quietly moving it to another database.
+ */
+export function targetOf(env, argv) {
+  const named = env.TRACE_RACE_DB ?? '';
+  const flag = argv.includes('--scratch');
+  if (named === '' && !flag) return LOCAL_TARGET;
+  if (env.CI) throw new Error('a scratch server is refused in CI');
+  if (!flag) throw new Error('TRACE_RACE_DB is set: unset it, or pass --scratch');
+  const m = /^(m3b_[a-z][a-z0-9]{0,15})\/([a-z][a-z0-9_]{0,30})$/.exec(named);
+  if (m === null) throw new Error('--scratch needs TRACE_RACE_DB=m3b_<name>/<database>');
+  return Object.freeze({ container: m[1], database: m[2] });
+}
+let target = LOCAL_TARGET;
 
 const uuid = (v) => {
   if (!isUuid(v)) throw new Error('not a uuid');
@@ -56,7 +78,7 @@ export function setupSql({ ownerA, ownerB, suffix }) {
     `  (${uuid(ownerA)}, 'authenticated', 'authenticated', 'p-conc-a-${suffix}@example.test'),`,
     `  (${uuid(ownerB)}, 'authenticated', 'authenticated', 'p-conc-b-${suffix}@example.test');`,
     `select private.create_org('Org Conc', 'org-conc-${suffix}', 'customer', ${uuid(ownerA)},`,
-    `  'Persona Conc A', ${uuid(randomUUID())}) as org_id \\gset`,
+    `  'Persona Conc A', ${uuid(randomUUID())}, p_grievance_contact => 'grievance@example.test') as org_id \\gset`,
     `select private.add_member(:'org_id', ${uuid(ownerB)}, '{org_owner,admin}', 'Persona Conc B',`,
     `  ${uuid(randomUUID())}) is not null;`,
     "select 'ORG ' || :'org_id';",
@@ -135,7 +157,7 @@ function orgSetupSql({ owner, suffix, kind }) {
     'insert into auth.users (id, aud, role, email) values',
     `  (${uuid(owner)}, 'authenticated', 'authenticated', 'p-conc-${kind}-${suffixOf(suffix)}@example.test');`,
     `select private.create_org('Org Conc ${kind}', 'org-conc-${kind}-${suffix}', 'customer', ${uuid(owner)},`,
-    `  'Persona Conc ${kind}', ${uuid(randomUUID())}) as org_id \\gset`,
+    `  'Persona Conc ${kind}', ${uuid(randomUUID())}, p_grievance_contact => 'grievance@example.test') as org_id \\gset`,
     "select w.id as ws_id from public.workspaces as w where w.org_id = :'org_id' and w.is_default \\gset",
   ].join('\n');
 }
@@ -654,12 +676,12 @@ const psql = (user) => {
   return [
     'exec',
     '-i',
-    LOCAL_DB_CONTAINER,
+    target.container,
     'psql',
     '-U',
     user,
     '-d',
-    'postgres',
+    target.database,
     '-X',
     '-q',
     '-At',
@@ -1039,15 +1061,19 @@ export function consentSetupSql({ owner, suffix }) {
   ].join('\n');
 }
 
-/** The api's part of the setup: the one-time code passed and the candidate answered 18+. */
-export function consentReadySql({ orgId, invitationId }) {
+/** Before the consent: the api records the one-time code, then the candidate answers 18+ under a lobby token. */
+export function consentReadySql({ orgId, invitationId, candidateId }) {
   const where = `where org_id = ${uuid(orgId)} and id = ${uuid(invitationId)};`;
   return [
     'begin;',
     'set local role trace_api;',
     `select set_config('trace.api_org_id', ${uuid(orgId)}, true) is not null;`,
     `update public.invitations set status = 'sent' ${where}`,
-    `update public.invitations set status = 'otp_verified', adult_self_declared = true ${where}`,
+    `update public.invitations set status = 'otp_verified' ${where}`,
+    'commit;',
+    'begin;',
+    asCandidateSql({ orgId, invitationId, candidateId, typ: 'lobby' }),
+    `update public.invitations set adult_self_declared = true ${where}`,
     'commit;',
   ].join('\n');
 }
@@ -1070,11 +1096,9 @@ export function consentInsertSql({
   noticeId,
   marker: m,
 }) {
-  const bare = (v) => uuid(v).slice(1, -1);
   return [
     'begin isolation level read committed;',
-    'set local role trace_candidate;',
-    `select set_config('request.jwt.claims', '{"sub": "${bare(candidateId)}", "org_id": "${bare(orgId)}", "invitation_id": "${bare(invitationId)}", "candidate_id": "${bare(candidateId)}", "typ": "lobby"}', true) is not null;`,
+    asCandidateSql({ orgId, invitationId, candidateId, typ: 'lobby' }),
     'insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,',
     '    rendered_sha256, language, event)',
     `  values (gen_random_uuid(), ${uuid(orgId)}, ${uuid(invitationId)}, ${uuid(versionId)}, ${uuid(rulesetId)}, ${uuid(noticeId)},`,
@@ -1156,7 +1180,695 @@ export const M3A_SCENARIOS = Object.freeze([
   },
 ]);
 
-export async function main({ out = process.stdout } = {}) {
+// M3b (specs/m3b-candidate-experience.md AT-M3b-39, B-11, 3.6, W0-4, W0-24): the pairs that can meet on one invitation, each
+// as its real caller sends it (WORKER_USER connects only to SET ROLE). The first transaction is held open; the second must
+// be seen waiting on its lock, or, where the function skips locked rows, must come back at once with nothing. Every scenario
+// builds its own org-conc-seat-* org with one consented invitation. What stays behind until the next reset is closed work: a
+// decided request, a withdrawn or submitted session, and one session left in progress.
+
+const bare = (v) => uuid(v).slice(1, -1);
+const TYPS = Object.freeze(['lobby', 'portal']);
+const JOB_ROLES = Object.freeze(['trace_worker', 'trace_quality_worker', 'trace_integrity_worker']);
+
+/** The caller is the invitation's candidate under a lobby or portal token, for the rest of the transaction. */
+export function asCandidateSql({ orgId, invitationId, candidateId, typ }) {
+  if (!TYPS.includes(typ)) throw new Error('unknown token type');
+  return [
+    'set local role trace_candidate;',
+    `select set_config('request.jwt.claims', '{"sub": "${bare(candidateId)}", "org_id": "${bare(orgId)}", "invitation_id": "${bare(invitationId)}", "candidate_id": "${bare(candidateId)}", "typ": "${typ}"}', true) is not null;`,
+  ].join('\n');
+}
+
+/** The caller is a jobs worker bound to the org, for the rest of the transaction. */
+export function asJobSql({ role, orgId }) {
+  if (!JOB_ROLES.includes(role)) throw new Error('unknown job role');
+  return [
+    `set local role ${role};`,
+    `select set_config('trace.job_org_id', ${uuid(orgId)}, true) is not null;`,
+  ].join('\n');
+}
+
+const BEGIN = 'begin isolation level read committed;';
+const held = (lines, m) => [BEGIN, ...lines, `\\echo ${marker(m)}`].join('\n');
+
+/** The candidate asks the employer for 50 percent (above the automatic 25), committed. */
+export const askSql = (ids) =>
+  [
+    BEGIN,
+    asCandidateSql({ ...ids, typ: 'lobby' }),
+    'insert into public.extra_time_requests (org_id, invitation_id, requested_pct, choice)',
+    `  values (${uuid(ids.orgId)}, ${uuid(ids.invitationId)}, 50, 'ask');`,
+    'commit;',
+  ].join('\n');
+
+/** The request was made that many hours ago. The guard sets now(), so the operator turns it off for this one statement. */
+export function agedSql({ invitationId, hours }) {
+  if (!Number.isInteger(hours) || hours < 1 || hours > 72) throw new Error('bad age');
+  return [
+    'begin;',
+    'alter table public.extra_time_requests disable trigger extra_time_requests_guard;',
+    `update public.extra_time_requests set requested_at = requested_at - interval '${hours} hours',`,
+    `  decision_due_at = decision_due_at - interval '${hours} hours' where invitation_id = ${uuid(invitationId)};`,
+    'alter table public.extra_time_requests enable always trigger extra_time_requests_guard;',
+    'commit;',
+  ].join('\n');
+}
+
+const decideSql = ({ invitationId, set }) =>
+  `with d as (update public.extra_time_requests set ${set} where invitation_id = ${uuid(invitationId)} and status = 'pending' returning id) select 'ROWS ' || count(*) from d;`;
+
+/** The three ways a pending request ends, each left open after the marker; prints ROWS <changed rows>. */
+export const DECISIONS = Object.freeze({
+  approval: {
+    sql: ({ marker: m, ...ids }) =>
+      held([asOwnerSql(ids.owner), decideSql({ ...ids, set: "status = 'approved'" })], m),
+    state: 'approved|50|member|true|1|1',
+  },
+  job: {
+    sql: ({ marker: m, ...ids }) =>
+      held(
+        [
+          asJobSql({ role: 'trace_worker', orgId: ids.orgId }),
+          "set local statement_timeout = '5s';",
+          `select 'ROWS ' || count(*) from private.extra_time_sla(500) as s where s.org_id = ${uuid(ids.orgId)};`,
+        ],
+        m,
+      ),
+    state: 'expired|25|sla|false|1|1',
+  },
+  'start now': {
+    sql: ({ marker: m, ...ids }) =>
+      held(
+        [
+          asCandidateSql({ ...ids, typ: 'lobby' }),
+          decideSql({ ...ids, set: "choice = 'start_now'" }),
+        ],
+        m,
+      ),
+    state: 'auto_approved|25|policy|false|0|1',
+  },
+});
+
+/** status|granted percent|decided by|a member's id is there|messages planned|decisions audited, read as the operator. */
+export const decisionStateSql = (invitationId) =>
+  [
+    "select concat_ws('|', r.status, coalesce(r.granted_pct::text, '-'), coalesce(r.decided_by_kind, '-'),",
+    '  (r.decided_by is not null)::text, (select count(*) from public.outbound_messages as m',
+    "    where m.invitation_id = r.invitation_id and m.purpose = 'extra_time'),",
+    "  (select count(*) from public.audit_log as l where l.object_id = r.id and l.action = 'extra_time.decided'))",
+    `from public.extra_time_requests as r where r.invitation_id = ${uuid(invitationId)};`,
+  ].join('\n');
+
+/** B-11 verdict: the first decided, the second changed nothing (it waited, or skipped the locked row), and the row is whole. */
+export function decisionVerdict({
+  first,
+  second,
+  waited,
+  deadlocks,
+  errored,
+  firstRows,
+  secondRows,
+  state,
+}) {
+  if (deadlocks > 0) return 'the two decisions deadlocked';
+  if (errored) return 'a decision failed';
+  if (String(firstRows) !== '1') return 'the first decision changed nothing';
+  if (second === 'job' && waited)
+    return 'the job waited for a locked request instead of leaving it';
+  if (second !== 'job' && !waited) return 'the second decision did not wait for the first';
+  if (String(secondRows) !== '0') return 'the second decision won too';
+  const [, granted, , member] = String(state).split('|');
+  if (Number(granted) > 25 && member !== 'true')
+    return 'more than the automatic amount was granted without a member';
+  if (state !== DECISIONS[first].state) return `the request ended as ${state}`;
+  return null;
+}
+
+const SESSION_STATES = Object.freeze({
+  in_progress: "'in_progress', null, null",
+  submitted: "'submitted', 'candidate', now() - interval '1 hour'",
+});
+
+/** The mirror's insert of the invitation's session row, as trace_worker. */
+export function sessionInsertSql({ state, ...ids }) {
+  if (!Object.hasOwn(SESSION_STATES, state)) throw new Error('unknown session state');
+  return [
+    `insert into public.sessions (invitation_id, org_id, id, test_version_id, ruleset_version_id, consent_id, state, submit_kind,`,
+    '    submitted_at, adult_confirmed_at_start, started_at, server_deadline_at, mirror_seq, receipt_ref)',
+    `  select ${uuid(ids.invitationId)}, c.org_id, ${uuid(ids.sessionId)}, c.test_version_id, c.ruleset_version_id, c.id, ${SESSION_STATES[state]},`,
+    "    true, now() - interval '100 minutes', now() - interval '70 minutes', 1,",
+    `    'RC${bare(ids.sessionId).slice(0, 8).toUpperCase()}'`,
+    `  from public.consents as c where c.invitation_id = ${uuid(ids.invitationId)} and c.event = 'granted';`,
+  ].join('\n');
+}
+
+/** The withdrawal's two rows in their order (W0-24: the request first), as the candidate or as the mirror. */
+const withdrawalRowsSql = ({ orgId, invitationId }) =>
+  [
+    'insert into public.withdrawal_requests (org_id, invitation_id)',
+    `  values (${uuid(orgId)}, ${uuid(invitationId)}) on conflict (org_id, invitation_id) do nothing;`,
+    'insert into public.consents (org_id, invitation_id, event)',
+    `  values (${uuid(orgId)}, ${uuid(invitationId)}, 'withdrawn') on conflict (org_id, invitation_id, event) do nothing;`,
+  ].join('\n');
+
+/** A withdrawal as the candidate gateway records it, left open after the marker. */
+export const withdrawSql = ({ typ, marker: m, ...ids }) =>
+  held([asCandidateSql({ ...ids, typ }), withdrawalRowsSql(ids)], m);
+
+/** The api's own statement (services/api store.ts), so that a changed lock fails here. */
+const LOCKED_INVITATION = JSON.parse(
+  readFileSync(
+    new URL('../services/api/src/modules/candidate/sql-statements.snapshot.json', import.meta.url),
+    'utf8',
+  ),
+).statements['SQL.lockedInvitation'];
+
+/** The first reads of sessionGrant: the invitation under its lock, then what forbids a start (D2-DB-1). */
+export const grantSql = ({ orgId, invitationId, marker: m }) =>
+  held(
+    [
+      'set local role trace_api;',
+      `select set_config('trace.api_org_id', ${uuid(orgId)}, true) is not null;`,
+      `prepare grant_read(uuid, uuid) as ${LOCKED_INVITATION};`,
+      `execute grant_read(${uuid(orgId)}, ${uuid(invitationId)});`,
+      'do $grant$ begin',
+      `  if exists (select 1 from public.consents where invitation_id = ${uuid(invitationId)} and event = 'withdrawn') then`,
+      "    raise exception 'TRACE_GUARD: the grant sees the withdrawal';",
+      '  end if;',
+      `  if exists (select 1 from public.extra_time_requests where invitation_id = ${uuid(invitationId)} and status = 'pending') then`,
+      "    raise exception 'TRACE_GUARD: the grant sees the request';",
+      '  end if;',
+      'end $grant$;',
+    ],
+    m,
+  );
+
+/** The candidate's request, left open after the marker. */
+export const askHeldSql = ({ marker: m, ...ids }) =>
+  held(
+    [
+      asCandidateSql({ ...ids, typ: 'lobby' }),
+      'insert into public.extra_time_requests (org_id, invitation_id, requested_pct, choice)',
+      `  values (${uuid(ids.orgId)}, ${uuid(ids.invitationId)}, 50, 'ask');`,
+    ],
+    m,
+  );
+
+/** A session that starts to be mirrored, left open after the marker. */
+export const startMirrorSql = ({ marker: m, ...ids }) =>
+  held(
+    [
+      asJobSql({ role: 'trace_worker', orgId: ids.orgId }),
+      sessionInsertSql({ ...ids, state: 'in_progress' }),
+    ],
+    m,
+  );
+
+/** The final mirror of a session whose candidate withdrew after the end, left open after the marker. */
+export const finalMirrorSql = ({ submits, marker: m, ...ids }) =>
+  held(
+    [
+      asJobSql({ role: 'trace_worker', orgId: ids.orgId }),
+      sessionInsertSql({ ...ids, state: 'submitted' }),
+      withdrawalRowsSql(ids),
+      ...(submits
+        ? [
+            `update public.invitations set status = 'submitted' where id = ${uuid(ids.invitationId)};`,
+          ]
+        : []),
+    ],
+    m,
+  );
+
+/** invitation status|session states|request stages|the request names the session|withdrawn consents, as the operator. */
+export const withdrawalStateSql = (invitationId) =>
+  [
+    "select concat_ws('|', i.status,",
+    "  coalesce((select string_agg(s.state, ',') from public.sessions as s where s.invitation_id = i.id), '-'),",
+    "  coalesce((select string_agg(w.stage, ',') from public.withdrawal_requests as w where w.invitation_id = i.id), '-'),",
+    '  (select count(*) from public.withdrawal_requests as w where w.invitation_id = i.id and w.session_id = i.session_id),',
+    "  (select count(*) from public.consents as c where c.invitation_id = i.id and c.event = 'withdrawn'))",
+    `from public.invitations as i where i.id = ${uuid(invitationId)};`,
+  ].join('\n');
+
+/** The verdict of an ordered pair: the second waited, nothing deadlocked, the refusal is the expected one, the state too. */
+export function pairVerdict({ waited, firstErr, secondErr, refusal, state, expected }) {
+  if (/deadlock detected/.test(`${firstErr}${secondErr}`)) return 'the two transactions deadlocked';
+  if (/ERROR/.test(firstErr)) return 'the first transaction failed';
+  if (!waited) return 'the second transaction did not wait for the first';
+  if (refusal === null && /ERROR/.test(secondErr)) return 'the second transaction failed';
+  if (refusal !== null && !secondErr.includes(`TRACE_GUARD: ${refusal}`))
+    return 'the second transaction was not refused as expected';
+  if (state !== expected) return `the rows ended as ${state}`;
+  return null;
+}
+
+/** One served item of the submitted session, so a grader run has something to name; prints ITEM <id>. */
+export const servedItemSql = (ids) =>
+  [
+    `select s.id as sec_id, min(pi.item_version_id::text) as ver_id from public.sections as s join public.pool_items as pi on pi.pool_id = s.pool_id where s.test_version_id = ${uuid(ids.versionId)} group by s.id \\gset`,
+    BEGIN,
+    asJobSql({ role: 'trace_worker', orgId: ids.orgId }),
+    sessionInsertSql({ ...ids, state: 'submitted' }),
+    'insert into public.session_items (org_id, session_id, section_id, item_version_id, position, served_at)',
+    `  values (${uuid(ids.orgId)}, ${uuid(ids.sessionId)}, :'sec_id', :'ver_id', 1, now() - interval '99 minutes') returning id as item_id \\gset`,
+    'commit;',
+    "select 'ITEM ' || :'item_id';",
+  ].join('\n');
+
+/** The two writes of the scoring worker. Each names the session first, so a waiting one is found by it. */
+export const SCORING_WRITES = Object.freeze({
+  'grader run': {
+    sql: (ids) =>
+      [
+        'insert into quality.grader_runs (session_id, org_id, session_item_id, grader_kind, model_id, adapter_version, raw_score, computed_at)',
+        `  values (${uuid(ids.sessionId)}, ${uuid(ids.orgId)}, ${uuid(ids.itemId)}, 'mcq_key', 'mcq-key', 'v1', 1, now());`,
+      ].join('\n'),
+    refusal: 'a withdrawn candidate is not graded',
+  },
+  score: {
+    sql: (ids) =>
+      [
+        'insert into quality.scores (session_id, org_id, test_version_id, score, section_scores, quality_cutoff, meets_cutoff,',
+        '    scoring_version, rubric_set_sha256, grader_model_id, grader_adapter_version, computed_at)',
+        `  values (${uuid(ids.sessionId)}, ${uuid(ids.orgId)}, ${uuid(ids.versionId)}, 80, '[]', 40, true, 'conc-v1', repeat('d', 64),`,
+        "    'mcq-key', 'v1', now());",
+      ].join('\n'),
+    refusal: 'a withdrawn candidate is not scored',
+  },
+});
+
+/** One write as the scoring worker. The control is rolled back; the raced one is left open after the marker. */
+export function scoringSql({ write, control, marker: m, ...ids }) {
+  if (!Object.hasOwn(SCORING_WRITES, write)) throw new Error('unknown write');
+  const body = [
+    asJobSql({ role: 'trace_quality_worker', orgId: ids.orgId }),
+    SCORING_WRITES[write].sql(ids),
+  ];
+  return control ? [BEGIN, ...body, 'rollback;'].join('\n') : held(body, m);
+}
+
+/** grader runs|scores of the session, read as the operator. */
+export const scoredSql = (sessionId) =>
+  `select (select count(*) from quality.grader_runs where session_id = ${uuid(sessionId)}) || '|' || (select count(*) from quality.scores where session_id = ${uuid(sessionId)});`;
+
+/**
+ * A card that waits for its quality card, which is there now (M3B-REV-7): the band was stored first. All committed. The result names the
+ * rule table and the floor of the session's own ruleset.
+ */
+export function waitingCardSql(ids) {
+  const own = `org_id = ${uuid(ids.orgId)} and session_id = ${uuid(ids.sessionId)}`;
+  return [
+    BEGIN,
+    asJobSql({ role: 'trace_integrity_worker', orgId: ids.orgId }),
+    'insert into integrity.results (org_id, session_id, ruleset_version_id, band_rule_version_id, engine_version, band, evidence_strength,',
+    '    coverage_permille, coverage_floor_permille, photo_missing, input_hash, computed_at)',
+    '  select r.org_id, ' +
+      uuid(ids.sessionId) +
+      ", r.id, b.id, 'conc-v1', 'clear', 1, 1000, b.coverage_floor_permille, false, repeat('e', 64), now()",
+    '  from public.ruleset_versions as r join integrity.band_rule_versions as b on b.id = r.band_rule_version_id',
+    `  where r.id = ${uuid(ids.rulesetId)};`,
+    'insert into public.integrity_cards (org_id, session_id, integrity_result_id, review_state, photo_missing)',
+    `  select org_id, session_id, id, 'awaiting_quality', false from integrity.results where ${own};`,
+    'commit;',
+    BEGIN,
+    asJobSql({ role: 'trace_quality_worker', orgId: ids.orgId }),
+    SCORING_WRITES.score.sql(ids),
+    'insert into public.quality_cards (org_id, session_id, quality_score_id)',
+    `  select org_id, session_id, id from quality.scores where ${own};`,
+    'commit;',
+  ].join('\n');
+}
+
+/** The integrity worker finishes the card. The control is rolled back; the raced one is left open after the marker. */
+export function finishCardSql({ orgId, sessionId, control, marker: m }) {
+  const body = [
+    asJobSql({ role: 'trace_integrity_worker', orgId }),
+    `update public.integrity_cards set review_state = 'reviewed' where session_id = ${uuid(sessionId)};`,
+  ];
+  return control ? [BEGIN, ...body, 'rollback;'].join('\n') : held(body, m);
+}
+
+/** The state of the session's card, read as the operator. */
+export const cardStateSql = (sessionId) =>
+  `select review_state from public.integrity_cards where session_id = ${uuid(sessionId)};`;
+
+/** Two more people who may decide, and a confirmed address for all three (operator path). */
+export function remindersSetupSql({ orgId, owner, admin, recruiter, suffix }) {
+  return [
+    'insert into auth.users (id, aud, role, email) values',
+    `  (${uuid(admin)}, 'authenticated', 'authenticated', 'p-conc-adm-${suffixOf(suffix)}@example.test'),`,
+    `  (${uuid(recruiter)}, 'authenticated', 'authenticated', 'p-conc-rec-${suffix}@example.test');`,
+    `select private.add_member(${uuid(orgId)}, ${uuid(admin)}, '{admin}', 'Persona Conc Admin', ${uuid(randomUUID())}) is not null;`,
+    `select private.add_member(${uuid(orgId)}, ${uuid(recruiter)}, '{recruiter}', 'Persona Conc Recruiter', ${uuid(randomUUID())}) is not null;`,
+    `update auth.users set email_confirmed_at = now() where id in (${uuid(owner)}, ${uuid(admin)}, ${uuid(recruiter)});`,
+  ].join('\n');
+}
+
+/** One reminder run, left open after the marker; prints ROWS <rows of the org>. A wait would hit the statement timeout. */
+export const reminderRunSql = ({ orgId, marker: m }) =>
+  held(
+    [
+      asJobSql({ role: 'trace_worker', orgId }),
+      "set local statement_timeout = '5s';",
+      `select 'ROWS ' || count(*) from private.extra_time_reminders(500) as r where r.org_id = ${uuid(orgId)};`,
+    ],
+    m,
+  );
+
+/** The leases of the org's unsent reminders have run out (operator path). */
+export const leasesOverSql = (orgId) =>
+  `update private.extra_time_reminder_sends set available_at = now() where org_id = ${uuid(orgId)} and sent_at is null;`;
+
+/** rows|people|claims that differ|lowest and highest attempts of the org's reminders, read as the operator. */
+export const remindersStateSql = (orgId) =>
+  [
+    "select concat_ws('|', count(*), count(distinct s.user_id), count(distinct s.claim_id), min(s.attempts), max(s.attempts))",
+    `from private.extra_time_reminder_sends as s where s.org_id = ${uuid(orgId)};`,
+  ].join('\n');
+
+/** W0-4 verdict of one round: the first run took all three rows, the second none, then and after the commit. */
+export function remindersVerdict({ round, first, during, after, errored, state }) {
+  if (errored) return `round ${round}: a run waited or failed`;
+  if (String(first) !== '3') return `round ${round}: the first run took ${first} of 3 reminders`;
+  if (String(during) !== '0' || String(after) !== '0')
+    return `round ${round}: the second run took ${during} and then ${after} reminders the first holds`;
+  if (state !== `3|3|3|${round}|${round}`) return `round ${round}: the outbox reads ${state}`;
+  return null;
+}
+
+/** A fresh org with one consented drive invitation: its ids, or null. */
+function consented() {
+  const owner = randomUUID();
+  const suffix = randomBytes(4).toString('hex');
+  const setup = runOnce(consentSetupSql({ owner, suffix }));
+  const pick = (out, k) => (out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
+  const [orgId, invitationId, candidateId, versionId, rulesetId, noticeId] = [
+    'ORG',
+    'INV',
+    'CAND',
+    'VER',
+    'RS',
+    'NV',
+  ].map((k) => pick(setup.out, k));
+  const ids = { owner, orgId, invitationId, candidateId, versionId, rulesetId, noticeId };
+  if (setup.status !== 0 || !Object.values(ids).every(isUuid)) return null;
+  if (runOnce(consentReadySql(ids), WORKER_USER).status !== 0) return null;
+  if (runOnce(consentInsertSql({ ...ids, marker: 'DONE' }), WORKER_USER).status !== 0) return null;
+  const sessionId = runOnce(
+    `select session_id from public.invitations where id = ${uuid(invitationId)};`,
+  ).out;
+  return isUuid(sessionId) ? { ...ids, sessionId, suffix } : null;
+}
+
+const rowsOf = (out) => (out.match(/^ROWS (\d+)$/m) || [])[1];
+
+/** Holds A open while B runs to its end by itself (B never waits). */
+async function heldWhile({ aSql, aMarker, bSql }) {
+  const a = openSession(WORKER_USER);
+  try {
+    a.send(aSql);
+    if (!(await until(() => a.out.includes(aMarker) || /ERROR/.test(a.err)))) return null;
+    const b = runOnce(`${bSql}\ncommit;`, WORKER_USER);
+    a.send('commit;\n\\echo A_DONE');
+    if (!(await until(() => a.out.includes('A_DONE')))) return null;
+    return { aErr: a.err, aOut: a.out, bOut: b.out, bErr: b.status === 0 ? '' : 'ERROR' };
+  } finally {
+    await a.close();
+  }
+}
+
+async function decisionScenario(first, second) {
+  const ids = consented();
+  if (ids === null) return 'setup failed';
+  if (runOnce(askSql(ids), WORKER_USER).status !== 0) return 'the request failed';
+  if (runOnce(agedSql({ ...ids, hours: 48 })).status !== 0) return 'the request was not aged';
+  const aSql = DECISIONS[first].sql({ ...ids, marker: 'A_DECIDED' });
+  const bSql = DECISIONS[second].sql({ ...ids, marker: 'B_DECIDED' });
+  const r =
+    second === 'job'
+      ? await heldWhile({ aSql, aMarker: 'A_DECIDED', bSql })
+      : await race({
+          aSql,
+          aMarker: 'A_DECIDED',
+          bSql,
+          waitKey: ids.invitationId,
+          user: WORKER_USER,
+        });
+  if (r === null) return 'a decision did not finish';
+  if (r.problem) return r.problem;
+  const errs = `${r.aErr}${r.bErr}`;
+  return decisionVerdict({
+    first,
+    second,
+    waited: r.waited === true,
+    deadlocks: (errs.match(/deadlock detected/g) || []).length,
+    errored: /ERROR/.test(errs),
+    firstRows: rowsOf(r.aOut),
+    secondRows: rowsOf(r.bOut),
+    state: runOnce(decisionStateSql(ids.invitationId)).out,
+  });
+}
+
+const PAIRS = Object.freeze([
+  ['approval', 'job'],
+  ['job', 'approval'],
+  ['approval', 'start now'],
+  ['start now', 'approval'],
+  ['job', 'start now'],
+  ['start now', 'job'],
+]);
+
+/** The api records the start (sessionStarted), which can also be lost (spec 3.6). */
+export const startedSql = ({ orgId, invitationId }) =>
+  [
+    'begin;',
+    'set local role trace_api;',
+    `select set_config('trace.api_org_id', ${uuid(orgId)}, true) is not null;`,
+    "update public.invitations set status = 'started', started_at = now() - interval '100 minutes'",
+    `  where org_id = ${uuid(orgId)} and id = ${uuid(invitationId)};`,
+    'commit;',
+  ].join('\n');
+
+/** The withdrawal pairs: who goes first, what the second is told, and what is stored in the end. */
+export const WITHDRAWAL_PAIRS = Object.freeze({
+  'lobby withdrawal, then session row': {
+    started: false,
+    first: (ids) => withdrawSql({ ...ids, typ: 'lobby' }),
+    second: (ids) => startMirrorSql(ids),
+    refusal: 'a withdrawn invitation takes no other session',
+    expected: 'withdrawn|-|lobby|1|1',
+    ok: 'the session row waited and was refused',
+  },
+  'session row, then lobby withdrawal': {
+    started: false,
+    first: (ids) => startMirrorSql(ids),
+    second: (ids) => withdrawSql({ ...ids, typ: 'lobby' }),
+    refusal: 'no withdrawal at this stage',
+    expected: 'otp_verified|in_progress|-|0|0',
+    ok: 'the withdrawal waited and was refused: the test had started',
+  },
+  'lobby withdrawal, then session grant': {
+    started: false,
+    first: (ids) => withdrawSql({ ...ids, typ: 'lobby' }),
+    second: (ids) => grantSql(ids),
+    refusal: 'the grant sees the withdrawal',
+    expected: 'withdrawn|-|lobby|1|1',
+    ok: 'the grant waited and saw the withdrawal',
+  },
+  'extra-time request, then session grant': {
+    started: false,
+    first: (ids) => askHeldSql(ids),
+    second: (ids) => grantSql(ids),
+    refusal: 'the grant sees the request',
+    expected: 'otp_verified|-|-|0|0',
+    ok: 'the grant waited and saw the request',
+  },
+  'portal withdrawal, then final mirror': {
+    started: true,
+    first: (ids) => withdrawSql({ ...ids, typ: 'portal' }),
+    second: (ids) => finalMirrorSql({ ...ids, submits: true }),
+    refusal: null,
+    expected: 'submitted|submitted|after_end|1|1',
+    ok: 'the mirror waited; one request, one consent, one session',
+  },
+  'final mirror, then portal withdrawal': {
+    started: true,
+    first: (ids) => finalMirrorSql({ ...ids, submits: true }),
+    second: (ids) => withdrawSql({ ...ids, typ: 'portal' }),
+    refusal: null,
+    expected: 'submitted|submitted|after_end|1|1',
+    ok: 'the withdrawal waited and found itself recorded',
+  },
+  'portal withdrawal with the start lost, then final mirror': {
+    started: false,
+    first: (ids) => withdrawSql({ ...ids, typ: 'portal' }),
+    second: (ids) => finalMirrorSql({ ...ids, submits: false }),
+    refusal: null,
+    expected: 'withdrawn|submitted|after_end|1|1',
+    ok: 'the session row was stored and corrected the stage',
+  },
+});
+
+async function withdrawalScenario(pair) {
+  const p = WITHDRAWAL_PAIRS[pair];
+  const ids = consented();
+  if (ids === null) return 'setup failed';
+  if (p.started && runOnce(startedSql(ids), WORKER_USER).status !== 0) return 'the start failed';
+  const r = await race({
+    aSql: p.first({ ...ids, marker: 'A_WROTE' }),
+    aMarker: 'A_WROTE',
+    bSql: p.second({ ...ids, marker: 'B_WROTE' }),
+    waitKey: ids.invitationId,
+    user: WORKER_USER,
+  });
+  if (r.problem) return r.problem;
+  return pairVerdict({
+    waited: r.waited,
+    firstErr: r.aErr,
+    secondErr: r.bErr,
+    refusal: p.refusal,
+    state: runOnce(withdrawalStateSql(ids.invitationId)).out,
+    expected: p.expected,
+  });
+}
+
+async function scoringScenario(write) {
+  const base = consented();
+  if (base === null) return 'setup failed';
+  if (runOnce(startedSql(base), WORKER_USER).status !== 0) return 'the start failed';
+  const served = runOnce(servedItemSql(base), WORKER_USER);
+  const itemId = (served.out.match(/^ITEM (\S+)$/m) || [])[1] ?? '';
+  if (served.status !== 0 || !isUuid(itemId)) return 'the session was not stored';
+  const ids = { ...base, itemId };
+  // The same write goes through while nobody withdraws, so the refusal below is the withdrawal's.
+  if (runOnce(scoringSql({ ...ids, write, control: true }), WORKER_USER).status !== 0)
+    return 'the write fails without a withdrawal too';
+  const r = await race({
+    aSql: withdrawSql({ ...ids, typ: 'portal', marker: 'A_WROTE' }),
+    aMarker: 'A_WROTE',
+    bSql: scoringSql({ ...ids, write, control: false, marker: 'B_WROTE' }),
+    waitKey: ids.sessionId,
+    user: WORKER_USER,
+  });
+  if (r.problem) return r.problem;
+  return pairVerdict({
+    waited: r.waited,
+    firstErr: r.aErr,
+    secondErr: r.bErr,
+    refusal: SCORING_WRITES[write].refusal,
+    state: runOnce(scoredSql(ids.sessionId)).out,
+    expected: '0|0',
+  });
+}
+
+async function cardScenario() {
+  const ids = consented();
+  if (ids === null) return 'setup failed';
+  if (runOnce(startedSql(ids), WORKER_USER).status !== 0) return 'the start failed';
+  if (runOnce(servedItemSql(ids), WORKER_USER).status !== 0) return 'the session was not stored';
+  if (runOnce(waitingCardSql(ids), WORKER_USER).status !== 0) return 'no card waits';
+  if (runOnce(finishCardSql({ ...ids, control: true }), WORKER_USER).status !== 0)
+    return 'the card cannot be finished without a withdrawal either';
+  const r = await race({
+    aSql: withdrawSql({ ...ids, typ: 'portal', marker: 'A_WROTE' }),
+    aMarker: 'A_WROTE',
+    bSql: finishCardSql({ ...ids, control: false, marker: 'B_WROTE' }),
+    waitKey: ids.sessionId,
+    user: WORKER_USER,
+  });
+  if (r.problem) return r.problem;
+  return pairVerdict({
+    waited: r.waited,
+    firstErr: r.aErr,
+    secondErr: r.bErr,
+    refusal: 'a withdrawn candidate gets no integrity card',
+    state: runOnce(cardStateSql(ids.sessionId)).out,
+    expected: 'awaiting_quality',
+  });
+}
+
+/** Round 1: both runs meet the new request. Round 2: both meet rows whose lease has run out. */
+async function remindersScenario() {
+  const ids = consented();
+  if (ids === null) return 'setup failed';
+  const people = { admin: randomUUID(), recruiter: randomUUID() };
+  if (runOnce(remindersSetupSql({ ...ids, ...people })).status !== 0) return 'setup failed';
+  if (runOnce(askSql(ids), WORKER_USER).status !== 0) return 'the request failed';
+  if (runOnce(agedSql({ ...ids, hours: 25 })).status !== 0) return 'the request was not aged';
+  for (const round of [1, 2]) {
+    if (round === 2 && runOnce(leasesOverSql(ids.orgId)).status !== 0)
+      return 'the leases still run';
+    const bSql = reminderRunSql({ ...ids, marker: 'B_RAN' });
+    const r = await heldWhile({
+      aSql: reminderRunSql({ ...ids, marker: 'A_RAN' }),
+      aMarker: 'A_RAN',
+      bSql,
+    });
+    if (r === null) return 'a run did not finish';
+    const after = runOnce(`${bSql}\ncommit;`, WORKER_USER);
+    const problem = remindersVerdict({
+      round,
+      first: rowsOf(r.aOut),
+      during: rowsOf(r.bOut),
+      after: rowsOf(after.out),
+      errored: /ERROR/.test(`${r.aErr}${r.bErr}`) || after.status !== 0,
+      state: runOnce(remindersStateSql(ids.orgId)).out,
+    });
+    if (problem !== null) return problem;
+  }
+  // Nothing open stays behind: the owner decides, which also closes the reminders at the next run.
+  const closed = runOnce(
+    `${DECISIONS.approval.sql({ ...ids, marker: 'CLOSED' })}\ncommit;`,
+    WORKER_USER,
+  );
+  return closed.status === 0 ? null : 'the request was not closed';
+}
+
+export const M3B_SCENARIOS = Object.freeze([
+  ...PAIRS.map(([first, second]) => ({
+    name: `extra time: ${first}, then ${second}`,
+    run: () => decisionScenario(first, second),
+    ok:
+      second === 'job'
+        ? 'the job left the locked request alone; only the first decided'
+        : 'the second waited and changed nothing',
+  })),
+  ...Object.entries(WITHDRAWAL_PAIRS).map(([name, p]) => ({
+    name,
+    run: () => withdrawalScenario(name),
+    ok: p.ok,
+  })),
+  ...Object.keys(SCORING_WRITES).map((write) => ({
+    name: `withdrawal, then ${write}`,
+    run: () => scoringScenario(write),
+    ok: 'the write waited and was refused',
+  })),
+  {
+    name: 'withdrawal, then the end of a waiting card',
+    run: cardScenario,
+    ok: 'the card waited, was refused and stays as it was',
+  },
+  {
+    name: 'two reminder runs at once',
+    run: remindersScenario,
+    ok: 'each person was claimed once, for a new request and after a lease',
+  },
+]);
+
+export async function main({
+  out = process.stdout,
+  env = process.env,
+  argv = process.argv.slice(2),
+} = {}) {
+  try {
+    target = targetOf(env, argv);
+  } catch (e) {
+    out.write(`${TAG}: ${e.message}\n`);
+    return 1;
+  }
+  if (target.container !== LOCAL_DB_CONTAINER)
+    out.write(`${TAG}: scratch server ${target.container}/${target.database}\n`);
   let failed = false;
   const report = (name, problem, ok) => {
     failed ||= problem !== null;
@@ -1177,7 +1889,7 @@ export async function main({ out = process.stdout } = {}) {
         : 'refused up front, both owners stay',
     );
   }
-  for (const s of [...M1_SCENARIOS, ...M2_SCENARIOS, ...M3A_SCENARIOS]) {
+  for (const s of [...M1_SCENARIOS, ...M2_SCENARIOS, ...M3A_SCENARIOS, ...M3B_SCENARIOS]) {
     let problem;
     try {
       problem = await s.run();

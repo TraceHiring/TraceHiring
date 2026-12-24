@@ -78,6 +78,18 @@ describe('create-org', () => {
     expect(h.stderr()).toBe('');
   });
 
+  it('passes the grievance contact of the candidate notice, and refuses one that is no plain address (M3b B-31)', () => {
+    const h = harness({ env: { TRACE_OPERATOR_DB_URL: REMOTE_URL } });
+    const contact = 'grievance@example.test';
+    expect(main({ argv: [...GOOD, '--grievance-contact', contact], deps: h.deps })).toBe(0);
+    const [call] = h.sqlCalls();
+    expect(varsOf(call.args).p_grievance).toBe(contact);
+    expect(call.opts.input).toContain("p_grievance_contact => nullif(:'p_grievance', '')");
+    const bad = harness({ env: { TRACE_OPERATOR_DB_URL: REMOTE_URL } });
+    expect(main({ argv: [...GOOD, '--grievance-contact', 'a@b?x=1'], deps: bad.deps })).toBe(2);
+    expect(bad.sqlCalls()).toEqual([]);
+  });
+
   it('passes every argument as a psql -v variable and none inside the SQL', () => {
     const h = harness({ env: { TRACE_OPERATOR_DB_URL: REMOTE_URL } });
     main({ argv: GOOD, deps: h.deps });
@@ -93,6 +105,7 @@ describe('create-org', () => {
       p_owner: OWNER_ID,
       p_display: 'Acme owner',
       p_rid: REQUEST_ID,
+      p_grievance: '',
     });
     // argv holds only flags and -v pairs
     const nonVar = call.args.filter((a, i) => call.args[i - 1] !== '-v');

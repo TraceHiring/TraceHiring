@@ -322,6 +322,25 @@ describe('OtpCore lobby nonce and limits', () => {
     expect(core.takePhotoSlot()).toEqual({ ok: false, error: 'rate_limited' });
   });
 
+  it('photoKept: whether an upload is there, a failed one not counted; it changes nothing', () => {
+    const { core, kv } = setup();
+    const asked = () => {
+      const before = JSON.stringify([...kv.map.entries()]);
+      const answer = core.photoKept();
+      expect(JSON.stringify([...kv.map.entries()])).toBe(before);
+      return answer;
+    };
+    expect(asked()).toBe(false);
+    core.takePhotoSlot();
+    expect(asked()).toBe(true);
+    core.takePhotoSlot();
+    core.releasePhotoSlot(2);
+    core.closePhotos();
+    expect(asked()).toBe(true);
+    core.releasePhotoSlot(1);
+    expect(asked()).toBe(false);
+  });
+
   it('closePhotos is set-once: every later slot is refused closed, the cap reason no longer matters', () => {
     const { core, kv } = setup();
     expect(core.takePhotoSlot()).toEqual({ ok: true, n: 1 });
@@ -392,27 +411,33 @@ describe('invite and OTP routes', () => {
   });
 
   it.each([
-    ['blocked_age', 403, 'not_eligible'],
-    ['expired', 410, 'link_expired'],
-    ['revoked', 410, 'link_revoked'],
-  ])('a %s invitation gets no OTP: %i %s, no object, no message', async (state, status, code) => {
-    const h = await createHarness({
-      inviteResolve: async () => ({
-        invitationId: INVITATION,
-        orgId: '22222222-2222-4222-8222-222222222222',
-        candidateId: '33333333-3333-4333-8333-333333333333',
-        state,
-      }),
-    });
-    for (const path of ['/v1/otp/request', '/v1/otp/verify']) {
-      const json = path.endsWith('verify') ? { token: LINK(), code: '123456' } : { token: LINK() };
-      const res = await h.request('POST', path, { json });
-      expect(res.status).toBe(status);
-      expect(await res.json()).toEqual({ error: code });
-    }
-    expect(h.otp.names).toEqual([]);
-    expect(h.calls.map((c) => c.method)).toEqual(['inviteResolve', 'inviteResolve']);
-  });
+    ['blocked_age', 403, 'not_eligible', ['clearFlags', 'clearFlags']],
+    ['expired', 410, 'link_expired', ['verify']],
+    ['revoked', 410, 'link_revoked', ['clearFlags', 'clearFlags', 'verify']],
+  ])(
+    'a %s invitation gets no OTP: %i %s, no code, no message',
+    async (state, status, code, asked) => {
+      const h = await createHarness({
+        inviteResolve: async () => ({
+          invitationId: INVITATION,
+          orgId: '22222222-2222-4222-8222-222222222222',
+          candidateId: '33333333-3333-4333-8333-333333333333',
+          state,
+        }),
+      });
+      for (const path of ['/v1/otp/request', '/v1/otp/verify']) {
+        const json = path.endsWith('verify')
+          ? { token: LINK(), code: '123456' }
+          : { token: LINK() };
+        const res = await h.request('POST', path, { json });
+        expect(res.status).toBe(status);
+        expect(await res.json()).toEqual({ error: code });
+      }
+      // D1-SEC-6: the flags go. W0-27: verify asks the object, where only a status code may pass.
+      expect(h.otp.calls.map((c) => c.method)).toEqual(asked);
+      expect(h.calls.map((c) => c.method)).toEqual(['inviteResolve', 'inviteResolve']);
+    },
+  );
 
   it('a messaging failure is 503 unavailable', async () => {
     const h = await createHarness({

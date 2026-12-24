@@ -16,6 +16,7 @@ import { createDraftingConsumer } from './drafting/consumer.js';
 import { draftSweepFor } from './drafting/sweep.js';
 import { draftingDepsFor } from './drafting/wiring.js';
 import { sentryReporter, withErrorReporting } from './error-reporting.js';
+import { extraTimeSlaFor } from './extra-time-sla/stage.js';
 import { createMembersConsumer } from './members/consumer.js';
 import { membersDepsFor } from './members/wiring.js';
 import { createMessagesConsumer } from './messaging/consumer.js';
@@ -33,6 +34,7 @@ const { queue: mirrorQueue, scheduled } = createQueueHandlers({
   markSwept: (rows, env) => markSweptFor(rows, env),
   draftSweep: (env) => draftSweepFor(env),
   messagesClaim: async (env) => messagesClaimFor(env),
+  extraTimeSla: (env) => extraTimeSlaFor(env),
 });
 
 const queue = dispatchQueue({

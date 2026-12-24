@@ -14,12 +14,16 @@ export type PagerState<T> =
 
 export interface Pager<T> {
   state: PagerState<T>;
+  /** Which page is on screen, the first one being 1. */
+  page: number;
   hasPrevious: boolean;
   hasNext: boolean;
   next(): void;
   previous(): void;
   /** Back to the first page, loaded again. */
   reset(): void;
+  /** The page on screen, loaded again. If its rows are gone, the last page before it that has some, or the first. */
+  reload(): void;
   patch(update: (rows: readonly T[]) => readonly T[]): void;
 }
 
@@ -33,6 +37,8 @@ export function usePager<T>(
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const cursor = stack[stack.length - 1];
   const current = useRef(0);
+  /** True from `reload` until a page is shown: an empty page is then left for the one before it. */
+  const reloading = useRef(false);
 
   useEffect(() => {
     if (load === null) return;
@@ -41,6 +47,11 @@ export function usePager<T>(
     setState({ kind: 'loading' });
     void load(cursor).then((result) => {
       if (mine !== current.current) return;
+      if (reloading.current && cursor !== undefined && result.ok && result.data.rows.length === 0) {
+        setStack((s) => s.slice(0, -1));
+        return;
+      }
+      reloading.current = false;
       if (result.ok) {
         setState({ kind: 'ready', rows: result.data.rows });
         setNextCursor(result.data.nextCursor);
@@ -61,17 +72,23 @@ export function usePager<T>(
     setStack([undefined]);
     setRound((n) => n + 1);
   }, []);
+  const reload = useCallback(() => {
+    reloading.current = true;
+    setRound((n) => n + 1);
+  }, []);
   const patch = useCallback((update: (rows: readonly T[]) => readonly T[]) => {
     setState((s) => (s.kind === 'ready' ? { kind: 'ready', rows: update(s.rows) } : s));
   }, []);
 
   return {
     state,
+    page: stack.length,
     hasPrevious: stack.length > 1,
     hasNext: state.kind === 'ready' && nextCursor !== null,
     next,
     previous,
     reset,
+    reload,
     patch,
   };
 }

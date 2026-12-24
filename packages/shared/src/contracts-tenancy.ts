@@ -48,6 +48,17 @@ export const CreateOrgArgs = z
     ownerUserId: z.uuid(),
     displayName: DisplayName,
     requestId: z.uuid(),
+    /**
+     * Who a candidate writes to about their data (M3b B-31). Without it no candidate of the org can consent, until an admin
+     * sets it in the notice settings. The pattern is ORG_EMAIL of contracts-m3b.ts (contracts-tenancy.test.ts).
+     */
+    grievanceContact: z
+      .string()
+      .max(254)
+      .regex(
+        /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/,
+      )
+      .optional(),
   })
   .strict();
 export type CreateOrgArgs = z.infer<typeof CreateOrgArgs>;
@@ -125,10 +136,11 @@ const InvitationStatus = z.enum([
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn',
 ]);
 // M1 value lists, repeated here so this file imports no other contract (contracts-m1 imports this one).
 // contracts-tenancy.test.ts proves each equals its contracts-m1 list.
-const ItemFormat = z.enum(['mcq', 'written']); // public.section_format
+const ItemFormat = z.enum(['mcq', 'written', 'voice']); // public.section_format
 const ItemStatus = z.enum(['draft', 'in_review', 'approved', 'not_approved', 'retired']); // public.item_status
 const itemTransition = z
   .object({

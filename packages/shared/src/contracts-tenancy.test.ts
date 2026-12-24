@@ -24,6 +24,8 @@ import {
   PresetKey,
   SettingKey,
 } from './contracts-m1.js';
+import { InvitationStatus } from './contracts-m2.js';
+import { ORG_EMAIL } from './contracts-m3b.js';
 import { keysMatching, schemaNodes } from './contracts-schema-walk.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -55,6 +57,17 @@ describe('CreateOrgArgs', () => {
     ['unknown key', { extra: 1 }],
   ])('rejects %s', (_label, patch) => {
     expect(CreateOrgArgs.safeParse({ ...ok, ...patch }).success).toBe(false);
+  });
+  it('takes a grievance contact exactly as the notice settings do (M3b B-31)', () => {
+    const { grievanceContact } = CreateOrgArgs.shape;
+    const checks = grievanceContact.unwrap().def.checks ?? [];
+    const patterns = checks.flatMap(({ _zod: { def } }) =>
+      'pattern' in def ? [(def.pattern as RegExp).source] : [],
+    );
+    expect(patterns).toEqual([ORG_EMAIL.source]);
+    const contact = 'grievance@example.test';
+    expect(CreateOrgArgs.safeParse({ ...ok, grievanceContact: contact }).success).toBe(true);
+    expect(CreateOrgArgs.safeParse({ ...ok, grievanceContact: 'a@b' }).success).toBe(false);
   });
   it('accepts a 63-character slug and the trace kinds', () => {
     expect(CreateOrgArgs.safeParse({ ...ok, slug: 'a'.repeat(63) }).success).toBe(true);
@@ -347,7 +360,7 @@ describe('M1 audit details carry ids, enums, counts and booleans only (AT-M1-25,
     expect(approve.safeParse({ ...base, to: 'rejected' }).success).toBe(false);
     expect(approve.safeParse({ ...base, self_approved: 'yes' }).success).toBe(false);
     expect(approve.safeParse({ ...base, item_version_id: 'x' }).success).toBe(false);
-    expect(AuditDetails['item.create'].safeParse({ format: 'voice' }).success).toBe(false);
+    expect(AuditDetails['item.create'].safeParse({ format: 'typing' }).success).toBe(false);
   });
   it('the M1 value lists match contracts-m1 (one source per list)', () => {
     const settingKey = AuditDetails['integrity_lock.create'].shape.setting_key;
@@ -366,6 +379,10 @@ describe('M1 audit details carry ids, enums, counts and booleans only (AT-M1-25,
     expect([...settings.catalog_version.options]).toEqual([INTEGRITY_CATALOG_VERSION]);
     expect([...AuditDetails['item.submit'].shape.from.options]).toEqual([...ItemStatus.options]);
     expect([...AuditDetails['item.create'].shape.format.options]).toEqual([...ItemFormat.options]);
+    expect([...AuditDetails['invitation.revoke'].shape.old_status.options]).toEqual([
+      ...InvitationStatus.options,
+    ]);
+    expect(InvitationStatus.options).toContain('withdrawn');
     // import.fail names a job failure code (import_jobs.error_code), never a per-row code.
     expect([...AuditDetails['import.fail'].shape.error_code.options]).toEqual([
       ...ImportJobErrorCode.options,

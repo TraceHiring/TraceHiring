@@ -3,7 +3,6 @@
 // what is typed is stored until the edge acknowledged it, "Keep this page open" when the device is not saving, and the
 // stored records of a stream that a section transition ended.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COPY } from '../copy';
 import {
   click,
   mount,
@@ -22,8 +21,14 @@ import {
   writtenSection,
 } from '../fixtures.test-helpers';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice, fakeRecover, type FakeDevice } from '../session-fakes.test-helpers';
+import {
+  fakeDevice,
+  fakeRecover,
+  type FakeDevice,
+  testDefaults,
+} from '../session-fakes.test-helpers';
 import { Test } from './Test';
+import { testCopy } from './copy';
 
 let app: Mounted | undefined;
 let device: FakeDevice;
@@ -31,6 +36,7 @@ let device: FakeDevice;
 const render = async (edge: FakeSession) => {
   app = await mount(
     <Test
+      {...testDefaults()}
       api={edge.api}
       sessionToken={SESSION_TOKEN}
       view={edge.view()}
@@ -62,13 +68,17 @@ describe('the test screen and the device', { timeout: 20_000 }, () => {
   it('keeps every unacknowledged event on the device, with its nonce, until the edge has it', async () => {
     const edge = createFakeSession();
     const container = await render(edge);
-    await click(await waitForButton(container, COPY.test.next));
+    await click(await waitForButton(container, testCopy['test.next'].en));
     const box = await textarea(container);
     edge.net.up = false;
     await typeInto(box, 'kept here');
     const edit = { kind: 'answer.text', item: 2, i: 'kept here', n: nonceOf(2) };
     expect(device.events(SESSION_ID)).toContainEqual(expect.objectContaining(edit));
-    await waitFor(() => container.textContent?.includes(COPY.test.offline), 'offline', 6_000);
+    await waitFor(
+      () => container.textContent?.includes(testCopy['test.offline'].en),
+      'offline',
+      6_000,
+    );
     expect(device.events(SESSION_ID)).toContainEqual(expect.objectContaining(edit));
     edge.net.up = true;
     await waitFor(() => edge.texts.get(2) === 'kept here', 'the edit', 6_000);
@@ -77,8 +87,8 @@ describe('the test screen and the device', { timeout: 20_000 }, () => {
 
   it('says "Keep this page open" while the device is not saving, and only then', async () => {
     const container = await render(createFakeSession());
-    expect(COPY.test.keepOpen).toBe('Keep this page open');
-    expect(container.textContent).not.toContain(COPY.test.keepOpen);
+    expect(testCopy['test.keepOpen'].en).toBe('Keep this page open');
+    expect(container.textContent).not.toContain(testCopy['test.keepOpen'].en);
     for (const [status, shown] of [
       ['full', true],
       ['saving', false],
@@ -86,7 +96,7 @@ describe('the test screen and the device', { timeout: 20_000 }, () => {
     ] as const) {
       device.setStatus(status);
       await settle();
-      expect(container.textContent?.includes(COPY.test.keepOpen), status).toBe(shown);
+      expect(container.textContent?.includes(testCopy['test.keepOpen'].en), status).toBe(shown);
     }
   });
 
@@ -96,8 +106,8 @@ describe('the test screen and the device', { timeout: 20_000 }, () => {
     });
     const container = await render(edge);
     const [old] = [...edge.streams.keys()];
-    await click(await waitForButton(container, COPY.test.finishSection));
-    await click(await waitForButton(container, COPY.test.finishConfirm));
+    await click(await waitForButton(container, testCopy['test.finishSection'].en));
+    await click(await waitForButton(container, testCopy['test.finishConfirm'].en));
     await textarea(container);
     await waitFor(() => device.log.includes(`drop:${old}`), 'the drop');
     const next = [...edge.streams.keys()].at(-1);

@@ -4,7 +4,7 @@
 // M3a W2-17 (rule 5): a link that arrives later, in an open page, is taken the same way, and a link is compared with
 // the stored session by its SHA-256.
 import { EDGE_ORIGIN } from './config';
-import { clearSession, loadSession, type StoredSession } from './session-store';
+import { clearSession, loadSession, seenLately, type StoredSession } from './session-store';
 
 export interface Boot {
   /** The raw link token, or null. */
@@ -44,6 +44,25 @@ export const takeLink = (): Pick<Boot, 'linkToken' | 'badLink'> => {
   return { linkToken, badLink: linkToken === null };
 };
 
+/**
+ * Loads the page anew with a link that arrived in it (SPEC-A-2). A new fragment alone loads nothing, and a browser may keep code that
+ * failed to load for as long as the page lives (parts.ts). False: the browser does not let it.
+ *
+ * The token stands in the address for this one call (SEC-N-1): the browser has the address then, and in the next task it is bare again,
+ * also when the candidate answers "stay" to the warning before leaving. Measured on 2026-12-24 in Chromium 153 and Firefox 146, with
+ * and without that warning, and with a page that comes slowly: the new page got the link each time.
+ */
+export const loadAnewWith = (linkToken: string): boolean => {
+  try {
+    globalThis.history.replaceState(null, '', `${OWN_PATH}#${linkToken}`);
+    globalThis.location.reload();
+    setTimeout(() => globalThis.history.replaceState(null, '', OWN_PATH), 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** Whether the browser says that this load is a reload, or "Back" or "Forward". */
 const cameBack = (): boolean => {
   try {
@@ -54,14 +73,22 @@ const cameBack = (): boolean => {
   }
 };
 
+/** Whether the browser had thrown the page out of its memory and now restores it: its tab was never closed. */
+const wasDiscarded = (): boolean =>
+  (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true;
+
+/** Whether this tab's page was open until a moment ago (M3b W1-8). */
+const wasOpen = (): boolean => seenLately() || wasDiscarded();
+
 /**
- * The session a page opened with no trace of a link goes on with (rule 5; founder, F-M3a-8): the one its tab stored, but
- * only after a reload, "Back" or "Forward". Any other visit may be a link that lost its ending, so the stored session is
- * forgotten and the reload after it opens nothing either; what the device's encrypted store holds stays. Only this
- * function decides it, once, at the load: what the page itself starts or restores later is its own.
+ * The session a page opened with no trace of a link goes on with (rule 5; founder, F-M3a-8, M3A-REV-21): the one its tab
+ * stored, but only after a reload, "Back" or "Forward", and only when the page was open a moment ago: browsers report a
+ * closed tab that somebody opens again as "Back" (M3b W1-8). Any other visit may be a link that lost its ending, so the
+ * stored session is forgotten and the reload after it opens nothing either; what the device's encrypted store holds stays.
+ * Only this function decides it, once, at the load: what the page itself starts or restores later is its own.
  */
 const sessionOfBarePage = (): StoredSession | null => {
-  if (cameBack()) return loadSession();
+  if (cameBack() && wasOpen()) return loadSession();
   clearSession();
   return null;
 };
@@ -69,8 +96,9 @@ const sessionOfBarePage = (): StoredSession | null => {
 /** Reads and clears the address, and reads the stored session. Call once, outside React. */
 export const readBoot = (): Boot => {
   const link = takeLink();
-  // At once: the address is bare by now, so a reload would no longer show that the link was damaged.
-  if (link.badLink) clearSession();
+  // At once: the address is bare by now, so a reload would no longer show that the link was damaged. And a page that was
+  // closed for longer asks for the code again, also when it is opened with its own link (founder, M3A-REV-21).
+  if (link.badLink || (link.linkToken !== null && !wasOpen())) clearSession();
   const bare = link.linkToken === null && !link.badLink;
   return { ...link, stored: bare ? sessionOfBarePage() : loadSession(), origin: EDGE_ORIGIN };
 };

@@ -17,10 +17,12 @@
 // going-away codes (57P01 to 57P03, class 08) and the capped socket's db_connect_refused. Never an outage: any other
 // server error with a SQLSTATE, a postgres.js client programming error (UNDEFINED_VALUE, MAX_PARAMETERS_EXCEEDED,
 // NOT_TAGGED_CALL, UNSAFE_TRANSACTION), a TypeError or RangeError (our bug), and our known constant codes (bad_org,
-// stage_db_unavailable, binding_unavailable and the stage codes mirror_*, progress_*, quality_*, integrity_*,
+// stage_db_unavailable, binding_unavailable and the stage codes mirror_*, progress_*, withdrawn_*, quality_*, integrity_*,
 // sweep_*). Anything else with no code is a cut: an unknown error retries with the outage delay rather than failing
 // a stage that would have passed (A-24).
 import type { EvidenceReader, SqlParam, SqlTx } from '@trace/shared/jobs';
+import { resolveVersion } from '@trace/shared';
+import { createLogger, type Logger } from '@trace/shared/log';
 import type { LlmGrader } from '@trace/vendors';
 import { DB_CONNECT_REFUSED } from '@trace/workers-http/pg-socket';
 import { runIntegrity } from '../integrity/handler.js';
@@ -37,6 +39,7 @@ import { BINDING_UNAVAILABLE } from '../queue/handlers.js';
 import { STAGE_DB_UNAVAILABLE } from '../queue/stage-db.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
+import { runWithdrawn } from './withdrawn.js';
 
 /** Opens one transaction for `stage` as its worker role with trace.job_org_id = orgId, commits if fn resolves. */
 export interface StageDb {
@@ -123,12 +126,19 @@ export interface StageDeps {
   db: StageDb;
   evidence: EvidenceReader;
   grader: LlmGrader;
+  /** Where the mirror stages note a photo or recording they could not store as reported. Default: the Worker's console. */
+  log?: Logger | undefined;
 }
 
+const consoleLog = (): Logger =>
+  createLogger({ service: 'jobs', version: resolveVersion(undefined) });
+
 /** The real stages for queue/consumer.ts. Quality never receives the evidence bucket; integrity never the grader. */
-export const createStages = (deps: StageDeps): Stages => ({
+export const createStages = ({ log = consoleLog(), ...deps }: StageDeps): Stages => ({
   mirror: (m) =>
-    runStage(deps.db, 'mirror', m.orgId, (tx) => runMirror(m, { tx, evidence: deps.evidence })),
+    runStage(deps.db, 'mirror', m.orgId, (tx) =>
+      runMirror(m, { tx, evidence: deps.evidence, log }),
+    ),
   quality: (m) =>
     runStage(deps.db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader })),
   integrity: (m) =>
@@ -137,7 +147,11 @@ export const createStages = (deps: StageDeps): Stages => ({
     ),
   // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades.
   progress: async (m) => {
-    await runStage(deps.db, 'progress', m.orgId, (tx) => runProgress(m, { tx }));
+    await runStage(deps.db, 'progress', m.orgId, (tx) => runProgress(m, { tx, log }));
+  },
+  // M3b W0-10: on the mirror's login as trace_worker; no result can start from it.
+  withdrawn: async (m) => {
+    await runStage(deps.db, 'withdrawn', m.orgId, (tx) => runWithdrawn(m, { tx, log }));
   },
 });
 

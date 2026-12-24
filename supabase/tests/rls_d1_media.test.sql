@@ -2,6 +2,123 @@
 -- migration 1 (authoring) and, where NOTES.md says so, migration 3 (L-8 trigger and org seed). Personas are synthetic (p-<persona>@example.test); no PII.
 -- try() returns 'OK <rows>' or '<sqlstate> <message>'.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
+-- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
+-- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
+grant trace_candidate to postgres with inherit false, set true;
+create function pg_temp.cand_write(p_inv uuid, p_sql text) returns void language plpgsql as $f$
+declare
+  v_role text := current_setting('role');
+  v_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_mine text;
+begin
+  perform set_config('role', 'none', true);
+  select jsonb_build_object('sub', i.candidate_id, 'org_id', i.org_id, 'invitation_id', i.id, 'candidate_id', i.candidate_id,
+    'typ', 'lobby')::text into v_mine from public.invitations as i where i.id = p_inv;
+  if v_mine is null then
+    raise exception 'unknown invitation %', p_inv;
+  end if;
+  perform set_config('request.jwt.claims', v_mine, true);
+  perform set_config('role', 'trace_candidate', true);
+  execute p_sql;
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', v_claims, true);
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- link_over(invitation): its link or its slot has ended, so the candidate's path refuses it (DB-S-4). fixture_adult = the 18+
+-- answer of such an invitation, a test-only fallback like the two below.
+create function pg_temp.link_over(p_inv uuid) returns boolean language plpgsql as $f$
+declare v_role text := current_setting('role'); v boolean;
+begin
+  perform set_config('role', 'none', true);
+  select now() >= i.expires_at or coalesce(private.consent_grant_exp(i.org_id, i.id) <= now(), false) into v
+  from public.invitations as i where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  return v;
+end
+$f$;
+create function pg_temp.fixture_adult(p_inv uuid) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set adult_self_declared = true where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.cand_adult(p_answer boolean, variadic p_inv uuid[]) returns void language plpgsql as $f$
+declare v_inv uuid;
+begin
+  foreach v_inv in array p_inv loop
+    if pg_temp.link_over(v_inv) then
+      if p_answer is not true then
+        raise exception 'cand_adult: the link of % is over, and the fallback only writes yes (rule 9)', v_inv;
+      end if;
+      perform pg_temp.fixture_adult(v_inv);
+    else
+      perform pg_temp.cand_write(v_inv, format('update public.invitations set adult_self_declared = %L where id = %L', p_answer, v_inv));
+    end if;
+  end loop;
+end
+$f$;
+-- Test-only fallbacks, for a state the candidate's path cannot make: fixture_session = a session id the test chose, one
+-- with an expiry it chose, or none (a consent from before M3a); fixture_consent = a consent whose link or slot is over.
+-- Each turns off the one guard for its one statement.
+create function pg_temp.fixture_session(p_inv uuid, p_sid uuid, p_exp timestamptz default now() + interval '16200 seconds')
+returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set session_id = p_sid, session_grant_exp = case when p_sid is not null then p_exp end where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.fixture_consent(p_id uuid, p_inv uuid, p_sha text) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.consents disable trigger consents_guard;
+  insert into public.consents (id, org_id, workspace_id, test_id, invitation_id, test_version_id, ruleset_version_id,
+      notice_version_id, rendered_sha256, language, event, org_policies_version, renderer, occurred_at)
+    select p_id, i.org_id, i.workspace_id, i.test_id, i.id, i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha,
+      'en', 'granted', p.version, 'notice-v1', now()
+    from public.invitations as i
+    join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+    join public.org_policies as p on p.org_id = i.org_id
+    where i.id = p_inv;
+  alter table public.consents enable always trigger consents_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- cand_consent(consent id, invitation, hash): the consent with the pinned English notice; it mints the session id.
+create function pg_temp.cand_consent(p_id uuid, p_inv uuid, p_sha text default repeat('d', 64)) returns void
+language plpgsql as $f$
+declare v_role text := current_setting('role'); v_sql text;
+begin
+  perform set_config('role', 'none', true);
+  select format('insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
+      rendered_sha256, language, event) values (%L, %L, %L, %L, %L, %L, %L, ''en'', ''granted'')', p_id, i.org_id, i.id,
+      i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha)
+    into v_sql
+  from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+  where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  if pg_temp.link_over(p_inv) then
+    perform pg_temp.fixture_consent(p_id, p_inv, p_sha);
+    perform pg_temp.fixture_session(p_inv, gen_random_uuid());
+  else
+    perform pg_temp.cand_write(p_inv, v_sql);
+  end if;
+end
+$f$;
+grant execute on function pg_temp.link_over(uuid), pg_temp.fixture_adult(uuid), pg_temp.cand_write(uuid, text), pg_temp.cand_adult(boolean, uuid[]),
+  pg_temp.fixture_session(uuid, uuid, timestamptz), pg_temp.fixture_consent(uuid, uuid, text),
+  pg_temp.cand_consent(uuid, uuid, text) to public;
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current
 -- role and returns 'OK <rows>' or '<sqlstate> <message>', so a denial is an assertion, not an abort.
 create function pg_temp.try(p_sql text) returns text language plpgsql as $f$
@@ -129,7 +246,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand01@example.test', '0101010101010101010101010101010101010101010101010101010101010101', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand01@example.test', '0101010101010101010101010101010101010101010101010101010101010101', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -138,9 +255,9 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000001';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000001';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000001' where id = '41000000-0000-4000-8000-000000000001';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000001');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000001', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000001', '43000000-0000-4000-8000-000000000001');
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000001';
 reset role;
 reset request.jwt.claims;
@@ -153,7 +270,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000002', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'cand02@example.test', '0202020202020202020202020202020202020202020202020202020202020202', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000002', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'cand02@example.test', '0202020202020202020202020202020202020202020202020202020202020202', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -162,9 +279,9 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000002';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000002';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000002';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000002', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', pg_temp.rs('f1000000-0000-4000-8000-000000000002'), pg_temp.nt('f1000000-0000-4000-8000-000000000002'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000002' where id = '41000000-0000-4000-8000-000000000002';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000002');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000002', '41000000-0000-4000-8000-000000000002', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000002', '43000000-0000-4000-8000-000000000002');
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000002';
 reset role;
 reset request.jwt.claims;
@@ -177,7 +294,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-00000000000b', 'f1000000-0000-4000-8000-00000000000b', 'cand03@example.test', '0303030303030303030303030303030303030303030303030303030303030303', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-00000000000b', 'f1000000-0000-4000-8000-00000000000b', 'cand03@example.test', '0303030303030303030303030303030303030303030303030303030303030303', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -186,9 +303,9 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000003';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000003';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000003';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000003';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000003', '41000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-00000000000b', pg_temp.rs('f1000000-0000-4000-8000-00000000000b'), pg_temp.nt('f1000000-0000-4000-8000-00000000000b'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000003' where id = '41000000-0000-4000-8000-000000000003';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000003');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000003', '41000000-0000-4000-8000-000000000003', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000003', '43000000-0000-4000-8000-000000000003');
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000003';
 reset role;
 reset request.jwt.claims;
@@ -201,7 +318,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000004', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand04@example.test', '0404040404040404040404040404040404040404040404040404040404040404', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000004', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand04@example.test', '0404040404040404040404040404040404040404040404040404040404040404', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -210,9 +327,9 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000004';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000004';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000004';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000004', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000004', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000004' where id = '41000000-0000-4000-8000-000000000004';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000004');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000004', '41000000-0000-4000-8000-000000000004', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000004', '43000000-0000-4000-8000-000000000004');
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000004';
 reset role;
 reset request.jwt.claims;
@@ -225,7 +342,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand05@example.test', '0505050505050505050505050505050505050505050505050505050505050505', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand05@example.test', '0505050505050505050505050505050505050505050505050505050505050505', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -234,9 +351,9 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000005';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000005';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000005';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000005' where id = '41000000-0000-4000-8000-000000000005';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000005');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000005', '41000000-0000-4000-8000-000000000005', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000005', '43000000-0000-4000-8000-000000000005');
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000005';
 reset role;
 reset request.jwt.claims;

@@ -5,6 +5,7 @@
 import type { SqlTx } from '@trace/shared/jobs';
 import type { FlagRow, RuleTableRow, TimelineRow } from './band-call.js';
 import type { LoadedSignal } from './load.js';
+import { isInputVersion, type InputVersion } from './input-version.js';
 
 export type ReviewState = 'reviewed' | 'not_reviewed_below_cutoff' | 'awaiting_quality';
 
@@ -16,6 +17,8 @@ export const SQL = {
   session:
     'select id::text as id, ruleset_version_id::text as ruleset_version_id, state from public.sessions ' +
     'where org_id = $1::uuid and id = $2::uuid',
+  // M3b W0-24: whether the candidate has withdrawn. It raises for a session outside the job org, never answers "no" for one.
+  withdrawn: 'select private.session_withdrawn($1::uuid, $2::uuid) as withdrawn',
   ruleTable:
     'select b.id::text as id, b.version_no::int as version_no, to_jsonb(b.families)::text as families, ' +
     'b.coverage_floor_permille::int as coverage_floor_permille, ' +
@@ -35,11 +38,12 @@ export const SQL = {
     'on conflict do nothing',
   insertResult:
     'insert into integrity.results (org_id, session_id, ruleset_version_id, band_rule_version_id, engine_version, ' +
-    'band, evidence_strength, coverage_permille, coverage_floor_permille, photo_missing, input_hash, computed_at) ' +
+    'band, evidence_strength, coverage_permille, coverage_floor_permille, photo_missing, input_hash, input_version, ' +
+    'computed_at) ' +
     'values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::integrity.band, $7::numeric, $8::smallint, ' +
-    '$9::smallint, $10::boolean, $11, now()) on conflict do nothing',
+    '$9::smallint, $10::boolean, $11, $12, now()) on conflict do nothing',
   result:
-    'select id::text as id, input_hash, band::text as band, engine_version, photo_missing ' +
+    'select id::text as id, input_hash, band::text as band, engine_version, photo_missing, input_version ' +
     'from integrity.results where org_id = $1::uuid and session_id = $2::uuid and ruleset_version_id = $3::uuid',
   insertFlags:
     'insert into integrity.flags (org_id, session_id, rule_id, family, tier, severity, untrusted, raw_media, count, ' +
@@ -104,6 +108,17 @@ export const loadSession = async (
     ])
   )[0] ?? null;
 
+/** W0-24: asked before anything the candidate wrote is read. Anything but a clear "no" stops the stage. */
+export const sessionWithdrawn = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+): Promise<boolean> => {
+  const row = (await tx.query<{ withdrawn: boolean }>(SQL.withdrawn, [orgId, sessionId]))[0];
+  if (typeof row?.withdrawn !== 'boolean') throw new Error('integrity_bad_withdrawal');
+  return row.withdrawn;
+};
+
 export const loadRuleTable = async (tx: SqlTx, ids: Ids): Promise<RuleTableRow> => {
   const row = (await tx.query<RuleTableRow>(SQL.ruleTable, [ids.orgId, ids.rulesetVersionId]))[0];
   if (row === undefined) throw new Error('integrity_no_rule_table');
@@ -159,15 +174,20 @@ export interface ResultInsert {
   coverageFloorPermille: number;
   photoMissing: boolean;
   inputHash: string;
+  inputVersion: InputVersion;
 }
 
-/** A stored integrity.results row: what a later run checks (spec F1) and re-uses (photo_missing, spec F2). */
+/**
+ * A stored integrity.results row: what a later run checks (spec F1) and re-uses (photo_missing, spec F2; the input
+ * builder it was made with, B-39).
+ */
 export interface StoredResult {
   id: string;
   input_hash: string;
   band: string;
   engine_version: string;
   photo_missing: boolean;
+  input_version: InputVersion;
 }
 
 /** Inserts the result (or finds the stored one) and returns it. */
@@ -184,6 +204,7 @@ export const upsertResult = async (tx: SqlTx, ids: Ids, r: ResultInsert): Promis
     r.coverageFloorPermille,
     r.photoMissing,
     r.inputHash,
+    r.inputVersion,
   ]);
   return readResult(tx, ids);
 };
@@ -201,6 +222,7 @@ export const readResult = async (tx: SqlTx, ids: Ids): Promise<StoredResult> => 
   ) {
     throw new Error('integrity_bad_result');
   }
+  if (!isInputVersion(row.input_version)) throw new Error('integrity_unknown_input_version');
   return row;
 };
 

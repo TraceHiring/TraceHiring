@@ -46,6 +46,8 @@ describe('STAGE_DB: one login secret and one worker role per stage (MT-14, L-29)
       mirror: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
       // M3a §3.7: the progress mirror writes the mirror's rows, on its login and as its role.
       progress: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
+      // M3b W0-10: the last message of a withdrawn session, on the mirror's login and as its role.
+      withdrawn: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
       quality: {
         binding: 'JOBS_QUALITY_DB',
         secret: 'JOBS_QUALITY_DB_URL',
@@ -81,6 +83,8 @@ describe('STAGE_DB: one login secret and one worker role per stage (MT-14, L-29)
         secret: 'JOBS_MESSAGING_DB_URL',
         role: 'trace_messaging_worker',
       },
+      // M3b §3.5: the extra-time functions are EXECUTE to trace_worker only and read every org.
+      extra_time: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
     });
     const roles = new Set(
       (['mirror', 'quality', 'integrity', 'authoring', 'admin', 'messaging'] as const).map(
@@ -92,7 +96,15 @@ describe('STAGE_DB: one login secret and one worker role per stage (MT-14, L-29)
 });
 
 describe('createStageDb', () => {
-  it.each(['mirror', 'progress', 'quality', 'integrity', 'sweep', 'messaging'] as StageDbName[])(
+  it.each([
+    'mirror',
+    'progress',
+    'withdrawn',
+    'quality',
+    'integrity',
+    'sweep',
+    'messaging',
+  ] as StageDbName[])(
     '%s: SET LOCAL ROLE, then the org and request settings, then the stage, in one transaction',
     async (stage) => {
       const rec = fresh();
@@ -134,6 +146,19 @@ describe('createStageDb', () => {
     ]);
   });
 
+  it('the extra-time job may run without an org (extra_time_sla, extra_time_reminders; M3b §3.5)', async () => {
+    const rec = fresh();
+    const db = createStageDb('extra_time', fakeBegin(rec), () => REQ);
+    await db.withOrg(null, async () => undefined);
+    expect(rec.statements).toEqual([
+      { text: 'set local role trace_worker', params: [] },
+      {
+        text: "select set_config('trace.job_org_id', $1, true), set_config('trace.request_id', $2, true)",
+        params: ['', REQ],
+      },
+    ]);
+  });
+
   it('the authoring stage itself still refuses a missing org', async () => {
     const rec = fresh();
     const db = createStageDb('authoring', fakeBegin(rec), () => REQ);
@@ -165,6 +190,13 @@ describe('createStageDb', () => {
     const rec = fresh();
     const db = createStageDb('mirror', fakeBegin(rec), () => REQ);
     await expect(db.withOrg(null, async () => undefined)).rejects.toThrow('bad_org');
+    expect(rec.statements).toEqual([]);
+  });
+
+  it('the withdrawn stage refuses a missing org', async () => {
+    const rec = fresh();
+    const db = createStageDb('withdrawn', fakeBegin(rec), () => REQ);
+    await expect(db.withOrg(null, () => Promise.resolve(1))).rejects.toThrow('bad_org');
     expect(rec.statements).toEqual([]);
   });
 

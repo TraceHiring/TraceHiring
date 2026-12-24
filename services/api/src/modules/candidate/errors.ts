@@ -27,3 +27,16 @@ export class FailAfterCommit extends CandidateRpcError {
     this.name = 'FailAfterCommit';
   }
 }
+
+/**
+ * Runs `attempt` once more when the database broke a deadlock (40P01; M2 R5-65 e, M3b §3.6): the portal's moves and the
+ * withdrawal lock the invitation first, a staff slot edit the slot. `attempt` is one whole transaction.
+ */
+export const retryDeadlock = async <T>(attempt: () => Promise<T>): Promise<T> => {
+  try {
+    return await attempt();
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code !== '40P01') throw err;
+    return attempt();
+  }
+};

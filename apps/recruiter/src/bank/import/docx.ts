@@ -1,6 +1,6 @@
 // Reads trace-items-v1.docx from the XML strings the worker posted (spec §6.9). One item per `Heading 2` block. Inside
 // a block, by paragraph style: `Trace Meta` ("key: value" lines: format, skill, difficulty, rubric_key, image_alt,
-// param_spec_json), `Trace Stem` (joined with new lines), `Trace Option` (in order, a to f) and `Trace Correct` (the
+// param_spec_json, prep_seconds, max_answer_seconds, language), `Trace Stem` (joined with new lines), `Trace Option` (in order, a to f) and `Trace Correct` (the
 // letter). An inline picture belongs to its item. Paragraphs in any other style, and text before the first Heading 2,
 // are not part of an item. External relationships are never followed. Row numbers start at 2 (the first item), so a
 // docx row number means the same thing in the errors table as an xlsx one.

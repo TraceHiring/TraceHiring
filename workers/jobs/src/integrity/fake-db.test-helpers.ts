@@ -101,6 +101,15 @@ export const integrityHandlers: Record<string, Handler> = {
         ruleset_version_id: r['ruleset_version_id'],
         state: r['state'],
       })),
+  // private.session_withdrawn: the session's own state or a request for its invitation; an unknown session raises.
+  [SQL.withdrawn]: (db, [org, id]) => {
+    const session = visible(db, 'sessions', org).find((r) => r['id'] === id);
+    if (session === undefined) throw Object.assign(new Error('session'), { code: '23503' });
+    const requested = table(db, 'withdrawal_requests').some(
+      (r) => r['org_id'] === org && r['invitation_id'] === session['invitation_id'],
+    );
+    return [{ withdrawn: session['state'] === 'withdrawn' || requested }];
+  },
   [SQL.ruleTable]: (db, [org, rs]) => {
     const r = visible(db, 'ruleset_versions', org).find((x) => x['id'] === rs);
     const b = visible(db, 'band_rule_versions', org).find(
@@ -138,7 +147,7 @@ export const integrityHandlers: Record<string, Handler> = {
     return [];
   },
   [SQL.insertResult]: (db, p) => {
-    const [org, s, rs, brv, engine, band, strength, coverage, floor, photo, hash] = p;
+    const [org, s, rs, brv, engine, band, strength, coverage, floor, photo, hash, input] = p;
     if (band === 'clear' && Number(coverage) < Number(floor))
       throw Object.assign(new Error('23514 clear on thin coverage'), { code: '23514' });
     insertUnique(
@@ -157,6 +166,7 @@ export const integrityHandlers: Record<string, Handler> = {
         coverage_floor_permille: floor,
         photo_missing: photo,
         input_hash: hash,
+        input_version: input,
       },
       [['org_id', 'session_id', 'ruleset_version_id']],
     );
@@ -171,6 +181,8 @@ export const integrityHandlers: Record<string, Handler> = {
         band: r['band'],
         engine_version: r['engine_version'],
         photo_missing: r['photo_missing'],
+        // The column's default: the builder of every result stored before M3b.
+        input_version: r['input_version'] ?? 'd1-input-v1',
       })),
   [SQL.insertFlags]: (db, [org, s, state, rows]) => {
     const card = table(db, 'integrity_cards').find(

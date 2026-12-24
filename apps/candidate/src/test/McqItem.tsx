@@ -1,21 +1,25 @@
 // A multiple-choice answer (specs/d1-demo-slice.md §4.4): one radio group; each change is one `answer.choice` event,
 // and "Clear my choice" sends `option: null`.
-import { COPY } from '../copy';
+import { useCopy } from '../i18n/language';
 import { ui } from '../ui';
+import { testCopy } from './copy';
 import styles from './Test.module.css';
 
 interface Props {
   position: number;
   options: { id: string; label: string }[];
   choice: string | null;
+  /** The language of the options, which is the test's and not the page's (WCAG 3.1.2). */
+  lang?: string | undefined;
   disabled: boolean;
   onChoose(option: string | null): void;
 }
 
-export function McqItem({ position, options, choice, disabled, onChoose }: Props) {
+export function McqItem({ position, options, choice, lang, disabled, onChoose }: Props) {
+  const t = useCopy(testCopy);
   return (
     <fieldset className={styles.fieldset} disabled={disabled}>
-      <legend className={ui.label}>{COPY.test.chooseOne}</legend>
+      <legend className={ui.label}>{t('test.chooseOne')}</legend>
       {options.map((option) => (
         <label key={option.id} className={styles.option}>
           <input
@@ -25,7 +29,7 @@ export function McqItem({ position, options, choice, disabled, onChoose }: Props
             checked={choice === option.id}
             onChange={() => onChoose(option.id)}
           />
-          <span>{option.label}</span>
+          <span lang={lang}>{option.label}</span>
         </label>
       ))}
       <div className={ui.actions}>
@@ -35,7 +39,7 @@ export function McqItem({ position, options, choice, disabled, onChoose }: Props
           onClick={() => onChoose(null)}
           disabled={disabled || choice === null}
         >
-          {COPY.test.clearChoice}
+          {t('test.clearChoice')}
         </button>
       </div>
     </fieldset>

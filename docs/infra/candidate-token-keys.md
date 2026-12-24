@@ -55,7 +55,7 @@ Pick a time with no drive running. Use PowerShell or a terminal window; Git Bash
    accept it, sets the secret, and waits until the api signs with it. Note the time. Run the probe.
 4. Set `CANDIDATE_TOKEN_KID` to the new kid and `CANDIDATE_TOKEN_PUBLIC_JWK` to `[new, old]`, so that any other deploy
    in the meantime is right.
-5. **Wait at least 10,860 s (3 h 1 min) after step 3.** A session token lives up to 10,800 s, plus 60 s of clock skew.
+5. **Wait at least 18,060 s (5 h 1 min) after step 3.** A session token lives up to 18,000 s (a two-hour test with 100 % extra time), plus 60 s of clock skew.
    Sooner than that, people in a test are thrown out.
 6. Set `CANDIDATE_TOKEN_PUBLIC_JWK` to `[new]`. Run the list check, and
    `node scripts/ops/candidate-key-probe.mjs --env staging --expect-signing <new kid>`. Both must pass.

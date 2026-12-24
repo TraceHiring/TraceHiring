@@ -12,15 +12,22 @@ export interface SqlStorageLike {
 }
 
 /**
- * M2 (build-notes "B1 first reviews" a, lead-part review DB-8): the four purposes the v2 demo outbox carries (a drive's
- * invite, reminder and reschedule, and an OTP). The D1 Messaging mock still sends `invite` and `otp` only.
+ * M2 (build-notes "B1 first reviews" a, lead-part review DB-8): the purposes the v2 demo outbox carries (a drive's
+ * invite, reminder and reschedule, an OTP, and M3b's extra-time news and staff reminder). The D1 Messaging mock still sends `invite` and `otp` only.
  */
-export const OUTBOX_KINDS = ['invite', 'reminder', 'reschedule', 'otp'] as const;
+export const OUTBOX_KINDS = [
+  'invite',
+  'reminder',
+  'reschedule',
+  'otp',
+  'extra_time',
+  'extra_time_reminder',
+] as const;
 export type OutboxKind = (typeof OUTBOX_KINDS)[number];
 
 /**
  * Maps a stored or received kind to itself, exhaustively (a new kind fails to compile here); anything outside the
- * four throws `outbox_kind_unknown` instead of being read as another kind.
+ * list throws `outbox_kind_unknown` instead of being read as another kind.
  */
 export const outboxKindOf = (value: unknown): OutboxKind => {
   const kind = value as OutboxKind;
@@ -29,6 +36,8 @@ export const outboxKindOf = (value: unknown): OutboxKind => {
     case 'reminder':
     case 'reschedule':
     case 'otp':
+    case 'extra_time':
+    case 'extra_time_reminder':
       return kind;
     default: {
       const unknownKind: never = kind;

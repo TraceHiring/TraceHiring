@@ -269,3 +269,24 @@ describe('ciphertextKeyVersion', () => {
     }
   });
 });
+
+describe('the accommodations field (M3b B-10, DB2-11)', () => {
+  const field = (id: string) => `accommodations:${id}` as const;
+  const INV_A = '00000000-0000-4000-8000-00000000000a';
+  const INV_B = '00000000-0000-4000-8000-00000000000b';
+  it('is bound to its invitation: the same value on another row does not decrypt', async () => {
+    const plain = '["no_camera"]';
+    const ct = await encryptField(keyA, ctx({ field: field(INV_A) }), plain);
+    expect(ct).toMatch(CIPHERTEXT_RE);
+    expect(await decryptField(keyA, ctx({ field: field(INV_A) }), ct)).toBe(plain);
+    await expectDecryptFailed(decryptField(keyA, ctx({ field: field(INV_B) }), ct));
+    await expectDecryptFailed(decryptField(keyA, ctx({ field: 'email' }), ct));
+  });
+  it.each(['', 'x', INV_A.toUpperCase(), `${INV_A} `, `${INV_A}|kv:2`])(
+    'refuses the id %j',
+    async (id) => {
+      const bad = encryptField(keyA, ctx({ field: field(id) }), 'x');
+      await expect(bad).rejects.toMatchObject({ code: 'bad_context' });
+    },
+  );
+});

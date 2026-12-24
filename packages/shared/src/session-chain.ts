@@ -5,7 +5,8 @@
 // guess of its content either (FX-5).
 import { z } from 'zod';
 import { canonicalJson } from './canonical-json.js';
-import { ClientEvent, EvidenceEventLine, SessionState } from './contracts-candidate.js';
+import { ClientEventV3, EvidenceEventLineV3, SessionState } from './contracts-candidate.js';
+import { RetakeReason } from './contracts-m3b.js';
 import { sha256HexSync } from './sha256-sync.js';
 
 const Uuid = z.uuid();
@@ -71,6 +72,8 @@ const DATA_KEYS: ReadonlySet<string> = new Set([
   // M3a BUILD 2 (C1): the streams an outage or a suspension retires, the active stream (null once suspended, SR2-1)
   // and whether a re-login consumed a credited resume (A-5)
   ...['retiredStreamIds', 'activeStreamId', 'resumeConsumed'],
+  // M3b (§3.4): a recording completed, a retake, and what the settle window left
+  ...['position', 'attempt', 'chunks', 'bytes', 'failure', 'complete', 'incomplete'],
 ]);
 const DataKey = z.string().refine((key) => DATA_KEYS.has(key), { message: 'unknown_key' });
 /** The only strings are ids, times and fixed words, so no text, nonce, key, hash or address fits. */
@@ -83,6 +86,7 @@ const DataValue = z.union([
   z.string().regex(/^conn-v[0-9]{1,4}$/),
   SessionState,
   z.enum(['contact', 'suspend']),
+  RetakeReason,
   z.array(Position).max(100),
   z.array(Uuid).max(50),
 ]);
@@ -110,7 +114,20 @@ const ChainBatch = z
   });
 const ChainTransition = z.strictObject({
   n: Position,
-  kind: z.enum(['start', 'relogin', 'outage', 'suspend', 'tail_close', 'finalise']),
+  kind: z.enum([
+    'start',
+    'relogin',
+    'outage',
+    'suspend',
+    'tail_close',
+    'finalise',
+    // M3b (§3.4)
+    'voice_complete',
+    'retake',
+    'withdraw',
+    'withdraw_after_end',
+    'settle',
+  ]),
   at: Time,
   data: ChainTransitionData,
 });
@@ -153,7 +170,7 @@ export interface StoredSessionEvent {
   t: number;
   /** When the DO accepted the event, epoch ms. */
   tServer: number;
-  body: ClientEventBody<ClientEvent>;
+  body: ClientEventBody<ClientEventV3>;
   /** An answer acknowledged but never applied (M1 R5-20). */
   refused?: true;
 }
@@ -164,7 +181,7 @@ const StoredEnvelope = z.strictObject({
   seq: Position,
   t: z.int().min(0),
   tServer: z.int().min(0).max(8.64e15),
-  // `seq` and `t` are the envelope's. The other keys are ClientEvent's to check.
+  // `seq` and `t` are the envelope's. The other keys are ClientEventV3's to check.
   body: z.looseObject({ seq: z.undefined().optional(), t: z.undefined().optional() }),
   refused: z.literal(true).optional(),
 });
@@ -176,14 +193,25 @@ const StoredEnvelope = z.strictObject({
  */
 const leafFields = (stored: StoredSessionEvent) => {
   const { gseq, streamId, seq, t, tServer, body, refused } = StoredEnvelope.parse(stored);
-  const event = ClientEvent.parse({ ...body, seq, t });
+  const event = ClientEventV3.parse({ ...body, seq, t });
   const at = { gseq, streamId, tServer: new Date(tServer).toISOString() };
-  const answer = event.kind === 'answer.text' || event.kind === 'answer.choice';
+  const answer =
+    event.kind === 'answer.text' || event.kind === 'answer.choice' || event.kind === 'answer.voice';
   if (refused !== undefined && !answer) throw new TypeError('eventLeaf: only an answer is refused');
   if (event.kind === 'signal' || event.kind === 'heartbeat') {
-    return { line: EvidenceEventLine.parse({ ...body, ...at, t }) };
+    return { line: EvidenceEventLineV3.parse({ ...body, ...at, t }) };
   }
-  if (event.kind === 'section.finish') return { line: null, fields: { ...at, ...event } };
+  if (event.kind === 'section.finish' || event.kind === 'scratch.text') {
+    return { line: null, fields: { ...at, ...event } };
+  }
+  if (!answer) {
+    // M3b's other kinds have a line; the serve nonce of a voice start or skip stands there as its hash.
+    // A skip's reason has no place there (W0-19).
+    const { n, ...rest } = body as { n?: string; reason?: string };
+    if (event.kind === 'voice.skip') delete rest.reason;
+    const serve = n === undefined ? {} : { nSha256: sha256HexSync(n) };
+    return { line: EvidenceEventLineV3.parse({ ...rest, ...serve, ...at, t }) };
+  }
   const { n, ...fields } = event;
   return {
     line: null,
@@ -204,10 +232,10 @@ const leafSalt = (leafKey: string, gseq: number): string =>
   sha256HexSync(`${Sha256Hex.parse(leafKey)}\n${gseq}`);
 
 /** The event's line in `events.ndjson`, or null for the kinds that have none: an answer or a finish (L-21). */
-export const evidenceLineOf = (stored: StoredSessionEvent): EvidenceEventLine | null =>
+export const evidenceLineOf = (stored: StoredSessionEvent): EvidenceEventLineV3 | null =>
   leafFields(stored).line;
 
-const lineLeaf = (line: EvidenceEventLine): string => sha256HexSync(canonicalJson(line));
+const lineLeaf = (line: EvidenceEventLineV3): string => sha256HexSync(canonicalJson(line));
 
 /**
  * The leaf of a stored event, the one way to make it (C1 writes it, M4 checks it).
@@ -247,9 +275,9 @@ const readChainLine = (text: string): z.infer<typeof ChainLine> | null => {
 };
 
 /** An `events.ndjson` line, or null unless its text is JSON as the DO writes it: no space, no repeated key. */
-const readEventLine = (text: string): EvidenceEventLine | null => {
+const readEventLine = (text: string): EvidenceEventLineV3 | null => {
   const json = parseJson(text);
-  const parsed = EvidenceEventLine.safeParse(json);
+  const parsed = EvidenceEventLineV3.safeParse(json);
   return parsed.success && JSON.stringify(json) === text ? parsed.data : null;
 };
 

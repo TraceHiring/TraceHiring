@@ -4,11 +4,12 @@
 // (apps/recruiter/src/authoring/editor-model.ts; packages cannot share it): every section inline, unshuffled, untimed,
 // without a blueprint, with no navigation or its format's default (a draft with stored settings has the default and
 // its written section the paste rule, R5-63 b, which D1's save keeps), and at most one section per format.
+import type { ItemFormat } from '@trace/shared/contracts/m1';
 import { defaultNavigation } from './draft.js';
 
 export interface ShapeSection {
   mode: 'inline' | 'pool';
-  format: 'mcq' | 'written';
+  format: ItemFormat;
   shuffleItems: boolean;
   shuffleOptions: boolean;
   navigation: 'free' | 'forward_only' | null;

@@ -709,23 +709,23 @@ describe('role templates and blueprints', () => {
     expect(keysMatching(BlueprintProposal, /score|band|grade|outcome/i)).toEqual([]);
     expect(keysMatching(BlueprintProposeResponse, /score|band|grade|outcome|jd/i)).toEqual([]);
   });
-  it('only mcq and written sections can be available in M1 (M1-16)', () => {
-    const voice = {
-      title: 'Voice',
-      format: 'voice',
-      skillKey: 'spoken_english',
+  it('a typing section cannot be available yet (M1-16; voice can since M3b)', () => {
+    const typing = {
+      title: 'Typing',
+      format: 'typing',
+      skillKey: 'typing',
       drawCount: 1,
       available: true,
     };
-    expect(ok(BlueprintProposal, { ...proposal, sections: [voice] })).toBe(false);
-    expect(ok(BlueprintProposal, { ...proposal, sections: [{ ...voice, available: false }] })).toBe(
-      true,
-    );
+    expect(ok(BlueprintProposal, { ...proposal, sections: [typing] })).toBe(false);
+    expect(
+      ok(BlueprintProposal, { ...proposal, sections: [{ ...typing, available: false }] }),
+    ).toBe(true);
     expect(ok(BlueprintProposal, { ...proposal, sections: [] })).toBe(false);
     expect(
       ok(BlueprintProposal, {
         ...proposal,
-        sections: [{ ...voice, drawCount: 101, available: false }],
+        sections: [{ ...typing, drawCount: 101, available: false }],
       }),
     ).toBe(false);
   });
@@ -996,6 +996,7 @@ const SCALAR_EXPORTS = [
   'ItemStatus',
   'ItemOrigin',
   'ItemFormat',
+  'AiDraftFormat',
   'SkillKey',
   'Difficulty',
   'PresetKey',

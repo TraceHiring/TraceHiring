@@ -154,3 +154,25 @@ accepts decisions 3 and 5, rewrites decision 4, and settles key custody and the 
     dashboard rollback bypasses it, so `scripts/ops/candidate-key-probe.mjs` compares the public `kids` both Workers report
     on `/health` after every deploy.
   - Putting the keys and variables on staging is the founder's step.
+
+## Amendment 3 (M3b, Accepted (autopilot), 2026-12-22)
+From `specs/m3b-candidate-experience.md` B-14 and W0-14. It settles decision 6's open question (what happens to the session
+token when the deadline moves) and says how a withdrawal gets through an outage.
+- **No re-issue is built.** Extra time is fixed before the start, so api mints the session token with
+  `exp = iat + min(duration + extraTimeSeconds + 3,600, 18,000)`. Only M3a's credit moves a deadline later, and the hour of
+  slack covers it: `exp − (D_max + 60 + 900) ≥ 780 s` for every duration up to 7,200 s and every grant up to 100 %.
+- **The session cap rises from 10,800 s to 18,000 s in both verifiers together** (edge `token.ts`, api
+  `modules/candidate/token.ts`), each with a test at 18,000 and 18,001. The database's cap on `session_grant_exp` becomes
+  `now() + 18,300 s`, 300 s for a Worker clock that runs ahead. The constants change with streams D1 and D2.
+- **Key rotation waits at least 18,060 s** (amendment 2, step 4) before the old key leaves the list:
+  `scripts/check-deploy-vars.mjs` and `docs/infra/candidate-token-keys.md` follow with the constants. Accepted for Phase 0
+  (OPEN-M3b-5); the emergency order is unchanged.
+- **No expired token is ever accepted, not even for a withdrawal.** When the database cannot take a withdrawal at once, the
+  edge object repeats it later with a **fresh** portal token: it asks `portalMint` (purpose `status`), as after any OTP, with a
+  random nonce that it does not keep, so that token is good for `consentWithdraw` over the service binding and for nothing at
+  the edge. A stored token would have died with its 30 minutes or with a key rotation (security review M1).
+- **Portal tokens get no purpose claim.** The edge keeps the purpose (`manage` or `status`) in the invitation's nonce record,
+  and `private.cand_status()` returns only the caller's own row.
+- **The portal token has two purposes** (B-29): `manage` for the change of the test time, `status` for the status page. Both are good
+  for `GET /v1/portal/status` and `POST /v1/portal/withdraw`; slots and reschedule need `manage`. The purpose comes from the code
+  that was asked for and is kept in the InviteOtpDO, not in the token.

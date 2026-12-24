@@ -7,7 +7,6 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { linkHashOf, readBoot, type Boot } from './boot';
-import { COPY, receiptLabel } from './copy';
 import {
   buttonByText,
   click,
@@ -31,7 +30,10 @@ import {
   viewAt,
   WRITTEN_ITEM,
 } from './fixtures.test-helpers';
-import { loadSession, saveSession, SESSION_KEY } from './session-store';
+import { loadSession, saveSession, SEEN_KEY, SESSION_KEY } from './session-store';
+import { statusCopy } from './status/copy';
+import { lobbyCopy } from './lobby/copy';
+import { testCopy } from './test/copy';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const DURATION_MS = 30 * 60_000;
@@ -45,6 +47,7 @@ const parseClock = (text: string): number => {
 /** Stores the session as the start step left it, two minutes into a 30-minute test. */
 const storeSession = (nowMs: number) => {
   const view = viewAt(nowMs - 10 * 60_000, { startedAgoMs: 2 * 60_000, durationMs: DURATION_MS });
+  sessionStorage.setItem(SEEN_KEY, String(Date.now())); // M3b W1-8: the page was open a moment ago
   sessionStorage.setItem(
     SESSION_KEY,
     JSON.stringify({ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view }),
@@ -131,7 +134,7 @@ describe('AT-D36 reload', () => {
     expect(left).toBeGreaterThan(17 * 60_000);
 
     // The written answer is restored.
-    await click(buttonByText(container, COPY.test.next) as HTMLButtonElement);
+    await click(buttonByText(container, testCopy['test.next'].en) as HTMLButtonElement);
     const textarea = await waitFor(() => container.querySelector('textarea'), 'textarea');
     expect(textarea.value).toBe('restored draft 😀');
 
@@ -193,9 +196,9 @@ describe('AT-D36 reload', () => {
     expect(midTest).not.toMatch(/"text"/);
     expect(midTest).not.toMatch(/"choice"/);
 
-    await click(buttonByText(container, COPY.test.submit) as HTMLButtonElement);
-    await click(buttonByText(container, COPY.test.confirm) as HTMLButtonElement);
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
+    await click(buttonByText(container, testCopy['test.submit'].en) as HTMLButtonElement);
+    await click(buttonByText(container, testCopy['test.confirm'].en) as HTMLButtonElement);
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt');
     const after = sessionStorage.getItem(SESSION_KEY) ?? '';
     expect(after).not.toContain('private answer words');
     expect(after).not.toMatch(/"text"/);
@@ -209,8 +212,8 @@ describe('AT-D36 reload', () => {
     });
     app = await mount(<App boot={bootFromStorage()} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
-    expect(container.textContent).toContain(receiptLabel(RECEIPT.receiptRef));
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt');
+    expect(container.textContent).toContain(`TR-${RECEIPT.receiptRef}`);
     expect(container.querySelector('textarea')).toBeNull();
   });
 
@@ -219,8 +222,8 @@ describe('AT-D36 reload', () => {
     mockFetch({ 'POST /v1/session/attach': () => json(401, { error: 'superseded' }) });
     app = await mount(<App boot={bootFromStorage()} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.error.title, 'error');
-    expect(container.textContent).toContain(COPY.error.superseded);
+    await waitFor(() => h1Text(container) === lobbyCopy['error.title'].en, 'error');
+    expect(container.textContent).toContain(lobbyCopy['error.superseded'].en);
   });
 
   it('an expired stored token is forgotten and the link is used instead', async () => {
@@ -235,7 +238,7 @@ describe('AT-D36 reload', () => {
     });
     app = await mount(<App boot={{ ...bootFromStorage(), linkToken }} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.otp.title, 'otp');
+    await waitFor(() => h1Text(container) === lobbyCopy['otp.title'].en, 'otp');
     expect(edge.paths()).toEqual(['POST /v1/session/attach', 'POST /v1/invite/resolve']);
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
   });

@@ -22,6 +22,7 @@ import {
   tabHidden,
 } from '../src/integrity/world.test-helpers.js';
 import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { authority, chainOf } from '../src/mirror/authority.test-helpers.js';
 
 const MB = 1024 * 1024;
 const gc = (globalThis as { gc?: () => void }).gc;
@@ -83,7 +84,9 @@ const measure = async (label: string, text: string, lines: number) => {
       finalSha256: '0'.repeat(64),
       eventsKey: key,
       eventsSha256: await sha256HexBytes(bytes.buffer as ArrayBuffer),
+      ...chainOf(ORG, SESSION),
     },
+    authority: authority({ lastEventSeq: lines }),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: { activeMs: 7_200_000, coveredMs: 7_000_000 },
