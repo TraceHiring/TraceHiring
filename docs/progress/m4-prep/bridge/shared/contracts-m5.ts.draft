@@ -1,0 +1,36 @@
+// DRAFT of packages/shared/src/contracts-m5.ts, exported as "@trace/shared/contracts/m5": what the bridge puts in it. The spec
+// calls it "created empty"; the queue message has to be here, or the registry has no type. After the bridge the file is M5's.
+import { z } from 'zod';
+
+const Uuid = z.uuid();
+
+export const SCORING_JOBS = [
+  'scoring_fast',
+  'transcribe',
+  'grade',
+  'probe_check',
+  'speaking',
+  'scoring_final',
+] as const;
+export const ScoringQueueMessage = z
+  .strictObject({
+    v: z.literal(1),
+    jobKind: z.enum(SCORING_JOBS),
+    orgId: Uuid,
+    sessionId: Uuid,
+    rulesetVersionId: Uuid,
+    sessionItemId: Uuid.optional(),
+    passNo: z.int().min(1).max(3).optional(),
+    vendorJobId: Uuid.optional(),
+  })
+  .refine(
+    (m) =>
+      (m.jobKind === 'grade' || m.jobKind === 'transcribe') === (m.sessionItemId !== undefined),
+    {
+      message: 'an item job, and no other, names its item',
+    },
+  )
+  .refine((m) => (m.jobKind === 'grade') === (m.passNo !== undefined), {
+    message: 'a grade names its pass',
+  });
+export type ScoringQueueMessage = z.infer<typeof ScoringQueueMessage>;
