@@ -50,6 +50,17 @@
 | DC-M4-8 | `spec-vs-code.md`, then the second pass over `rechecks.md` when M3b is reviewed | correct the spec first | none |
 | DC-M4-9 | Cloudflare dashboard: the plan of the account. After a staging deploy, CPU time per invocation in the Worker's metrics | Local measurements only | **Founder: Workers Paid (F-M4-10)** |
 
+### DC-M4-1, first half (2026-12-24, BUILD 1c; read, nothing installed)
+| Question | Answer |
+| --- | --- |
+| Version | `@mediapipe/tasks-vision` **1.3.0** (3 December): the newest stable release older than two weeks. 1.4.0 (11 December, 21:49 UTC) passes the rule from 25 December, 21:49 UTC on. No dependency, no install script; osv: no entry |
+| Licence of the package | Apache-2.0 (`LICENSE` and a `NOTICE` of 1.3 MB are in the package: ship both) |
+| Licence of the weights | **Apache License 2.0**, read in Google's model card of BlazeFace short range (9 June 2021), [PDF](https://storage.googleapis.com/mediapipe-assets/MediaPipe%20BlazeFace%20Model%20Card%20(Short%20Range).pdf) |
+| Size, `gzip -9` | WASM 4.25 MB, its loader 0.08 MB, the bundle 0.05 MB; the model is 0.23 MB unpacked (a web page says so, not measured). Together about 4.6 MB of 12 |
+| Largest file | WASM 14.9 MB unpacked; Cloudflare Pages allows [25 MiB a file](https://developers.cloudflare.com/pages/platform/limits/) |
+| **Open, asked of the supervisor** | The card names as out of scope "any form of surveillance or identity recognition". Identity recognition is what rule 7 forbids anyway. Whether watching a test is "surveillance" in this sense is not a question of the licence, but one of use: **P10 waits for the answer** |
+| What the card says about limits | Trained on phone cameras; a face should fill 20 % of the sides of the picture, and be turned by at most 45° (roll, pitch) or 90° (yaw); recall 92.5 to 100 % by region, 94.7 to 100 % by skin tone. So "no face" is often a person who looks down: another reason that it stays context until the study |
+
 ## 4. Founder and paid things, in one list
 Workers Paid (F-M4-10) before any staging measurement · the phone for DC-M4-6 · an Apple device for real Safari (can wait for M8) · a yes before `FINGERPRINT_KEY` is set on staging (the founder sets it) · a yes before every staging dispatch. **Nothing in this list stops BUILD 1 to 4 on the local stack.**
 
