@@ -3,15 +3,15 @@ Before you start: exactly what is recorded
 {{fiduciaryName}} uses Trace for this test. You will see the same report as the employer, and you can respond to anything it shows. A person makes every decision.
 
 [[record]] We record
-- your answers, as you type or choose them, and the time of each change. We also note how you enter text: when you type, pause and delete, and whether it was typed, pasted, suggested by a keyboard or dictated
+- your answers, as you type or choose them, and every change with its time, also what you delete again. We also note how you enter text: when you type, pause and delete, and whether it was typed, pasted, suggested by a keyboard or dictated
 - your spoken answers, in voice questions only, and your answer to a short follow-up question, if one is asked: the microphone records only while you answer. A short sound check stays on your device. We also note how long you prepared, and how soon you began to speak
 - one photo at the start, with the background blurred on your device before it is sent
 {{recordedSignals}}
 - your answer to one last question after the test, if you are asked one. It is typed and optional
 - the text in your scratchpad, which is kept with your answers and never graded
-- notes you add with one tap, such as "someone entered the room", and when and for how long you open the help panel
+- notes you add with one tap, such as "someone entered the room", when and for how long you open the help panel, and reminders we show you and whether you followed them
 - each time you open the test or log in to it again, breaks in your connection, and the results of the device check: your browser, the speed of your device and connection, how you type, and whether a camera and a microphone work
-- if your test is part of a hiring drive: a random number that marks this browser in this drive. It is removed from the browser when you submit or withdraw, and it says nothing about your device
+- if your test is part of a hiring drive: a random number that marks this browser in this drive. A coded form of it is kept with the records of your test, to see whether two tests of the drive were taken in the same browser. The number is removed from the browser when you submit or withdraw
 - a request for an accommodation or extra time: the employer sees that an accommodation was applied and how much extra time was asked for, never which accommodation or why
 {{notedSignals}}
 
@@ -24,13 +24,13 @@ Before you start: exactly what is recorded
 
 [[access]] Who sees it, and for how long
 - {{fiduciaryName}} decides why your data is used. Its hiring team sees your report. Trace runs the test on its behalf and uses the data only for that.
-- People of the hiring team who are assigned to your test can listen to your voice answers.
+- People of the hiring team who are assigned to your test can look at your photo and pictures and listen to your voice answers.
 - The computer program Claude grades your written answers. People of the hiring team listen to your spoken answers and grade them.
 - A service provider turns your spoken answers into text. From the recording and the text, a speaking level may be estimated.
 {{storagePlace}}
-- Photos and pictures are deleted 30 days after the decision.
+- Photos and pictures are deleted 30 days after the decision, or 90 days after the test if there is no decision by then.
 - Voice answers are kept until 30 days after the decision, and for 90 days at most.
-- Records of what happened during the test are kept for 12 months.
+- Records of what happened during the test are kept for 12 months. Your answers and results are kept for 12 months after the test, or after the last decision if that is later.
 
 [[rights]] Your rights
 - You will see the same report as the employer and can respond to anything it shows.
@@ -42,9 +42,9 @@ Before you start: exactly what is recorded
 Who is responsible: {{fiduciaryName}} is responsible for your data in this test (the data fiduciary). Trace processes it on its behalf (the data processor).
 Why the data is used: to check your answers, to show whether something during the test needs a person to look at it, and to give you and the employer the same report. It is not used for anything else.
 Two separate results: the quality of your answers and the notes about how the test went are kept apart. One never changes the other.
-What programs compare and look for: how you enter text in your answers is compared with how you typed at the start. If your test is part of a hiring drive, your written answers, the records of your typing and the files of your pictures are compared with those of the other candidates of that drive, to find copies. Files are compared, never faces. Your report can say that something matched, never whose it was, and no other candidate learns that it was yours. A program also looks for text in your answers that is addressed to the grading program, and for how many people speak in a recording. Your last answer, if you give one, is compared with the answer it is about.
+What programs compare and look for: how you enter text in your answers is compared with how you typed at the start. If your test is part of a hiring drive, your written answers, the records of your typing the files of your pictures and the number of your browser are compared with those of the other candidates of that drive, to find texts, files and browsers that are the same. Files are compared, never faces. Your report can say that something matched, never whose it was, and no other candidate learns that it was yours. A program also looks for text in your answers that is addressed to the grading program, and for how many people speak in a recording. Your last answer, if you give one, is compared with the answer it is about.
 If something needs a closer look: a person reviews it. Before any decision that relies on it, you are told what it is and have 72 hours to respond, and a different person makes the final decision.
-If you use assistive tools, or need the camera to stay off: say so before the test or in the help panel. From then on the matching records are not made.
+If you use assistive tools: say so before the test or in the help panel. From then on we no longer note when you leave the test tab or full screen, whether a second screen is connected, or that text came without a key or from a program. If you need the camera to stay off, say so in the same place: from then on no picture is taken and nothing about your camera is noted. What goes on as for everybody: your answers with every change, how you enter text, and pasted text are recorded and compared. You may be asked the one last question instead.
 What leaves your device: your answers, your scratchpad, the start photo, your voice answers and what is listed above. Everything else from your camera and microphone stays on your device.
 Pasted text: only the length and time of a paste are recorded as an event. Text you are allowed to paste becomes part of your answer.
 Contact details: your name, your email address and, if the employer gave it, your phone number come from the employer and are used to send you the test link, one-time codes and messages about this test.

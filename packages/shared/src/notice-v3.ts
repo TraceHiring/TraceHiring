@@ -112,15 +112,15 @@ const GROUPS: readonly Readonly<{ signals: readonly SignalV2[]; text: Text }>[] 
       'media.missed',
     ],
     text: {
-      en: 'how well your camera works, and for how long it sees no face or more than one face. Your device counts the faces itself and recognises nobody',
-      hi: 'आपका कैमरा कितना ठीक काम करता है, और कितनी देर तक उसमें कोई चेहरा नहीं या एक से ज़्यादा चेहरे दिखते हैं। चेहरे आपका डिवाइस खुद गिनता है और किसी को पहचानता नहीं',
+      en: 'your camera stays on during the test. We note how well it works, for how long it sees no face or more than one face, and roughly how near a second face is. Your device finds the faces itself and recognises nobody',
+      hi: 'टेस्ट के दौरान आपका कैमरा चालू रहता है। हम दर्ज करते हैं कि कैमरा कितना ठीक काम करता है, कितनी देर तक उसमें कोई चेहरा नहीं या एक से ज़्यादा चेहरे दिखते हैं, और दूसरा चेहरा लगभग कितना पास है। चेहरे आपका डिवाइस खुद ढूँढता है और किसी को पहचानता नहीं',
     },
   },
   {
     signals: ['speech.stat'],
     text: {
-      en: 'for how many seconds speech can be heard near you. The sound itself stays on your device',
-      hi: 'आपके पास कितने सेकंड तक बोलने की आवाज़ सुनाई देती है। वह आवाज़ खुद आपके डिवाइस पर ही रहती है',
+      en: 'your microphone stays on during the test. Apart from your voice answers we only count for how many seconds speech can be heard near you, and that sound stays on your device',
+      hi: 'टेस्ट के दौरान आपका माइक्रोफ़ोन चालू रहता है। बोले गए उत्तरों के अलावा हम केवल यह गिनते हैं कि आपके पास कितने सेकंड तक बोलने की आवाज़ सुनाई देती है, और वह आवाज़ आपके डिवाइस पर ही रहती है',
     },
   },
 ];
@@ -137,7 +137,7 @@ const pictureLines = (p: NoticePictures, l: NoticeLanguage): string[] => {
     lines.push(
       l === 'en'
         ? `at most ${total} pictures from your camera during the test: ${p.regular} at regular times and ${p.random} at random times. ${BLURRED.en}`
-        : `टेस्ट के दौरान आपके कैमरे से ज़्यादा से ज़्यादा ${total} तस्वीरें: ${p.regular} तय अंतराल पर और ${p.random} किसी भी समय। ${BLURRED.hi}`,
+        : `टेस्ट के दौरान आपके कैमरे से ज़्यादा से ज़्यादा ${total} तस्वीरें: ${p.regular} तय अंतराल पर और ${p.random} अचानक चुने गए समय पर। ${BLURRED.hi}`,
     );
   }
   if (p.eventStills > 0) {
@@ -150,16 +150,16 @@ const pictureLines = (p: NoticePictures, l: NoticeLanguage): string[] => {
   if (p.eventClips > 0) {
     lines.push(
       l === 'en'
-        ? `at most ${p.eventClips} series of 20 pictures over 10 seconds, blurred in the same way and without sound, when something happens that a person may need to look at`
-        : `ज़्यादा से ज़्यादा ${p.eventClips} बार 10 सेकंड में 20 तस्वीरें, उसी तरह धुंधली की हुई और बिना आवाज़ के, जब कुछ ऐसा हो जिसे किसी व्यक्ति को देखने की ज़रूरत हो सकती है`,
+        ? `at most ${p.eventClips} series of 20 pictures over 10 seconds, blurred except for the faces and without sound, when something happens that a person may need to look at`
+        : `ज़्यादा से ज़्यादा ${p.eventClips} बार 10 सेकंड में 20 तस्वीरें, चेहरों को छोड़कर धुंधली की हुई और बिना आवाज़ के, जब कुछ ऐसा हो जिसे किसी व्यक्ति को देखने की ज़रूरत हो सकती है`,
     );
   }
   return lines;
 };
 
 const WARMUP: Text = {
-  en: 'how you type in a short warm-up before the test: only times and lengths, never the words. It is not graded',
-  hi: 'टेस्ट से पहले एक छोटे अभ्यास में आप कैसे टाइप करते हैं: केवल समय और लंबाई, शब्द कभी नहीं। इस पर अंक नहीं दिए जाते',
+  en: 'how you type in a short warm-up before the test: when, where in the text, how much and in what way, never the words. It is not graded',
+  hi: 'टेस्ट से पहले एक छोटे अभ्यास में आप कैसे टाइप करते हैं: कब, टेक्स्ट में कहाँ, कितना और किस तरह, शब्द कभी नहीं। इस पर अंक नहीं दिए जाते',
 };
 const PAUSES: Text = {
   en: 'when and for how long this test is paused because the camera is off or covered, or a second screen is connected',
