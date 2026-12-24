@@ -1,0 +1,279 @@
+// AT-M4-33: notice v3 names every captured kind, every kind of picture and recording, every derived comparison, and the pinned
+// number of pictures (specs/m4-capture-integrity.md §6.1). Synthetic data only.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { noticeSha256 } from './canonical-notice.js';
+import { TicketKind } from './contracts-m4.js';
+import { captureSignalsV4, PRESETS_V2 } from './contracts-m4-settings.js';
+import { NOTICE_SECTIONS, splitNotice, type NoticeLanguage } from './notice-v2.js';
+import { renderNoticeV3, STORAGE_PLACE_LINE, type NoticeV3Input } from './notice-v3.js';
+import { SESSION_FACT_KINDS } from './session-facts.js';
+import {
+  SIGNAL_KIND_NAMES_V2,
+  SIGNAL_NAMES_V2,
+  type SignalKindV2,
+  type SignalV2,
+} from './signal-catalog.js';
+
+const DIR = '../../../docs/progress/m4-prep/wave0/notice/';
+const template = (l: NoticeLanguage) =>
+  readFileSync(new URL(`${DIR}candidate-notice-v3.${l}.txt`, import.meta.url), 'utf8');
+const LANGUAGES = ['en', 'hi'] as const;
+const ALL = { regular: 6, random: 2, eventStills: 6, eventClips: 3 };
+const M4_V1 = { ...ALL, eventStills: 0, eventClips: 0 };
+const NO_PICTURES = { regular: 0, random: 0, eventStills: 0, eventClips: 0 };
+const input = (language: NoticeLanguage, over: Partial<NoticeV3Input> = {}): NoticeV3Input => ({
+  ...{ language, template: template(language) },
+  ...{ fiduciaryName: 'Example Hiring Pvt Ltd', grievanceContact: 'grievance@example.test' },
+  ...{ captured: SIGNAL_NAMES_V2, pasteAllowed: false, warmup: true, strict: true, pictures: ALL },
+  ...over,
+});
+const render = (l: NoticeLanguage, over: Partial<NoticeV3Input> = {}) =>
+  renderNoticeV3(input(l, over));
+const cardOf = (text: string, key: string) =>
+  splitNotice(text).sections.find((s) => s.key === key)?.lines ?? [];
+
+type Words = readonly [en: string, hi: string];
+const TYPING: Words = ['when you type, pause and delete', 'कब टाइप करते, रुकते और मिटाते'];
+const COPIES: Words = ['to find copies', 'नकल ढूँढने के लिए'];
+const CAMERA: Words = ['no face or more than one face', 'कोई चेहरा नहीं या एक से ज़्यादा चेहरे'];
+/** What a page may send. */
+const SIGNAL_WORDS: Readonly<Record<SignalV2, Words>> = {
+  paste: ['when you paste or drop', 'टेक्स्ट पेस्ट करते या'],
+  drop: ['when you paste or drop', 'टेक्स्ट पेस्ट करते या'],
+  untrusted_input: ['entered by a program', 'किसी प्रोग्राम ने डाला'],
+  tab_hidden: ['when you leave the test tab', 'टेस्ट का टैब कब छोड़ते'],
+  fullscreen_exit: ['when you leave full screen', 'फ़ुल स्क्रीन से कब बाहर'],
+  question_copy: ['copy the text of a question', 'प्रश्न का टेक्स्ट कॉपी'],
+  input_nokey: ['without a key being pressed', 'कोई बटन दबाए बिना'],
+  'face.absent': CAMERA,
+  'face.second': CAMERA,
+  'face.stat': ['how well your camera works', 'कैमरा कितना ठीक काम करता है'],
+  'camera.state': ['how well your camera works', 'कैमरा कितना ठीक काम करता है'],
+  'camera.calibrated': ['how well your camera works', 'कैमरा कितना ठीक काम करता है'],
+  'media.missed': ['how well your camera works', 'कैमरा कितना ठीक काम करता है'],
+  'speech.stat': ['how many seconds speech can be heard', 'कितने सेकंड तक बोलने की आवाज़'],
+  'screen.extended': ['whether a second screen is connected', 'कोई दूसरी स्क्रीन जुड़ी है या नहीं'],
+  marker: ['controlled by a program, or your camera is a virtual one', 'कैमरा वर्चुअल है या नहीं'],
+};
+/** What the server and the deriver make of it. A new kind does not compile before somebody says where the notice names it. */
+const KIND_WORDS: Readonly<Record<SignalKindV2, Words>> = {
+  paste: SIGNAL_WORDS.paste,
+  drop: SIGNAL_WORDS.drop,
+  untrusted_input: SIGNAL_WORDS.untrusted_input,
+  tab_hidden: SIGNAL_WORDS.tab_hidden,
+  fullscreen_exit: SIGNAL_WORDS.fullscreen_exit,
+  question_copy: SIGNAL_WORDS.question_copy,
+  input_nokey: SIGNAL_WORDS.input_nokey,
+  face_absent_raw: CAMERA,
+  second_face_raw: CAMERA,
+  speech: SIGNAL_WORDS['speech.stat'],
+  screen_extended: SIGNAL_WORDS['screen.extended'],
+  marker: SIGNAL_WORDS.marker,
+  connectivity_gap: ['breaks in your connection', 'कनेक्शन में आई रुकावटें'],
+  nonce_unknown: ['each time you open the test', 'हर बार जब टेस्ट खोलते हैं'],
+  clock_inconsistent: ['the time of each change', 'हर बदलाव का समय'],
+  strict_pause: ['for how long this test is paused', 'यह टेस्ट कब और कितनी देर के लिए रुकता'],
+  media_missed: SIGNAL_WORDS['media.missed'],
+  probe_not_possible: ['if you are asked one', 'अगर आपसे पूछा जाए'],
+  assisted_input: ['suggested by a keyboard or dictated', 'कीबोर्ड ने सुझाया या बोलकर'],
+  replay_mismatch: ['your answers, as you type', 'आपके उत्तर, जैसे-जैसे'],
+  focus_exits: SIGNAL_WORDS.tab_hidden,
+  burst_after_return: TYPING,
+  retyping: ['compared with how you typed at the start', 'शुरू में कैसे टाइप किया'],
+  provenance_unusable: ['in a short warm-up before the test', 'एक छोटे अभ्यास में'],
+  face_absent: CAMERA,
+  second_face: CAMERA,
+  second_speaker: ['how many people speak in a recording', 'रिकॉर्डिंग में कितने लोग बोलते'],
+  help_windows: ['for how long you open the help panel', 'सहायता पैनल कब और कितनी देर'],
+  first_input: TYPING,
+  first_speech: ['how soon you began to speak', 'कितनी जल्दी बोलना शुरू किया'],
+  similarity: ['your written answers, the records', 'आपके लिखे हुए उत्तरों, आपके टाइप'],
+  copied_stream: ['the records of your typing', 'टाइप करने के रिकॉर्ड'],
+  stream_was_copied: COPIES,
+  duplicate_material: ['the files of your pictures', 'तस्वीरों की फ़ाइलों'],
+  grader_instruction: ['addressed to the grading program', 'अंक देने वाले प्रोग्राम के लिए'],
+  probe_result: ['compared with the answer it is about', 'उस उत्तर से की जाती है'],
+};
+/** Every picture and recording that leaves the device. */
+const MEDIA_WORDS: Readonly<Record<TicketKind | 'start_photo' | 'voice' | 'follow_up', Words>> = {
+  start_photo: ['one photo at the start', 'शुरू में एक फ़ोटो'],
+  snapshot_still: ['6 at regular times', '6 तय अंतराल पर'],
+  server_still: ['2 at random times', '2 किसी भी समय'],
+  flag_still: ['at most 6 more pictures', 'ज़्यादा से ज़्यादा 6 और तस्वीरें'],
+  flag_clip: ['at most 3 series of 20 pictures', 'ज़्यादा से ज़्यादा 3 बार'],
+  voice: ['your spoken answers, in voice questions only', 'आपके बोले गए उत्तर, केवल'],
+  follow_up: ['a short follow-up question', 'उनके बाद पूछे गए छोटे प्रश्न'],
+};
+const at = (l: NoticeLanguage) => (l === 'en' ? 0 : 1);
+
+describe('notice v3 names what is recorded (AT-M4-33)', () => {
+  it.each(LANGUAGES)('%s: every signal, kind, picture, recording and comparison', (l) => {
+    const text = render(l);
+    const lists = { ...SIGNAL_WORDS, ...KIND_WORDS, ...MEDIA_WORDS };
+    expect(Object.keys(SIGNAL_WORDS).sort()).toEqual([...SIGNAL_NAMES_V2].sort());
+    expect(Object.keys(KIND_WORDS).sort()).toEqual([...SIGNAL_KIND_NAMES_V2].sort());
+    for (const [name, words] of Object.entries(lists)) expect(text, name).toContain(words[at(l)]);
+    expect(TicketKind.options.every((k) => k in MEDIA_WORDS)).toBe(true);
+    // The three facts of the grading side are kinds under other names (session-facts.ts).
+    expect([...SESSION_FACT_KINDS].sort()).toEqual([
+      ...['grader_instruction', 'probe_consistency', 'second_speaker'],
+    ]);
+  });
+
+  it.each(LANGUAGES)('%s: a signal that the test does not store has no line', (l) => {
+    for (const signal of SIGNAL_NAMES_V2) {
+      const words = SIGNAL_WORDS[signal][at(l)] ?? '';
+      const group = SIGNAL_NAMES_V2.filter((s) => {
+        const alone = render(l, { captured: [s] });
+        return alone.includes(words);
+      });
+      expect(group, signal).toContain(signal);
+      const without = SIGNAL_NAMES_V2.filter((s) => !group.includes(s));
+      expect(render(l, { captured: without }), signal).not.toContain(words);
+      expect(render(l, { captured: [...without, signal] }), signal).toContain(words);
+    }
+  });
+
+  it('the number of pictures is the pinned one; none, no line', () => {
+    expect(render('en', { pictures: M4_V1 })).toContain('at most 8 pictures from your camera');
+    expect(render('en', { pictures: M4_V1 })).not.toMatch(/more pictures|series of/);
+    expect(render('en', { pictures: { ...M4_V1, regular: 3 } })).toContain('at most 5 pictures');
+    expect(render('en', { pictures: NO_PICTURES })).not.toContain('pictures from your camera');
+    for (const bad of [-1, 1.5, 100, Number.NaN]) {
+      const pictures = { ...M4_V1, regular: bad };
+      expect(() => render('en', { pictures })).toThrow('notice number refused');
+    }
+  });
+
+  it.each(Object.entries(PRESETS_V2))('preset %s: the lines of what it records', (_n, settings) => {
+    const captured = captureSignalsV4(settings);
+    const text = render('en', {
+      ...{ captured, warmup: settings.calibration_warmup === 'on' },
+      strict: settings.coverage_minimum === 'on',
+      pasteAllowed: settings.paste_written === 'allowed_logged',
+      pictures: settings.camera_face_presence === 'on' ? M4_V1 : NO_PICTURES,
+    });
+    for (const signal of SIGNAL_NAMES_V2) {
+      expect(text.includes(SIGNAL_WORDS[signal][0]), signal).toBe(captured.includes(signal));
+    }
+    const noted = text.split('\n').filter((x) => x.startsWith('- noted, but not used'));
+    expect(noted).toHaveLength(settings.paste_written === 'allowed_logged' ? 1 : 0);
+    expect(text).not.toMatch(/\{\{|\}\}|\n\n\n/);
+  });
+
+  // A change here means notice v4 once a consent has been stored, never a new vector.
+  it.each([
+    ['en', '3c04b99100f42831ae3d1577424dbb384d7ba0071cd4710ae8862de1bd605b62'],
+    ['hi', '07281c17a9175c7a922d0deed3edec776663c4439060f4373a5d481d4ef5e282'],
+  ] as const)('%s: vector: the hash of the notice with everything on', async (l, hash) => {
+    expect(await noticeSha256(render(l))).toBe(hash);
+  });
+});
+
+describe('who sees it', () => {
+  // A4-40, exact text: without this line nobody of the hiring team may ever play a voice answer.
+  const LISTEN = {
+    en: 'People of the hiring team who are assigned to your test can listen to your voice answers.',
+    hi: 'भर्ती टीम के जो लोग आपके टेस्ट के लिए नियुक्त हैं, वे आपके बोले गए उत्तर सुन सकते हैं।',
+  };
+  const DECIDES = {
+    en: 'decides why your data is used',
+    hi: 'यह Example Hiring Pvt Ltd तय करता है',
+  };
+  it.each(LANGUAGES)('%s: assigned people of the hiring team can listen to voice answers', (l) => {
+    const lines = cardOf(render(l), 'access');
+    expect(lines[0]).toContain(DECIDES[l]);
+    expect(lines[1]).toBe(`- ${LISTEN[l]}`);
+  });
+  it.each(LANGUAGES)('%s: nowhere does it say that nobody can listen', (l) => {
+    expect(render(l)).not.toMatch(
+      /nobody (?:can )?(?:listen|hear)|no one (?:can )?(?:listen|hear)/i,
+    );
+    expect(render(l)).not.toMatch(/कोई (?:भी )?नहीं सुन/);
+  });
+  it('Claude grades what is written, people what is spoken (founder, 2026-12-24)', () => {
+    const en = cardOf(render('en'), 'access').join('\n');
+    expect(en).toContain('The computer program Claude grades your written answers.');
+    expect(en).toContain('People of the hiring team listen to your spoken answers and grade them.');
+    expect(en).toMatch(/service provider turns your spoken answers into text/);
+    expect(en).toMatch(/speaking level may be estimated/);
+    const hi = cardOf(render('hi'), 'access').join('\n');
+    expect(hi).toContain('कंप्यूटर प्रोग्राम Claude देता है');
+    expect(hi).toContain('भर्ती टीम के लोग सुनते हैं और उन पर अंक देते हैं');
+  });
+});
+
+describe('where answers are stored (A4-44, F-M8-3)', () => {
+  /** Places by name, and words for one. The Data Protection Board of India is an authority to complain to, not a place of data. */
+  const PLACE =
+    /\bindia\b|mumbai|hyderabad|singapore|europe|germany|united states|\busa?\b|region|data cent|abroad|outside|भारत(?!ीय डेटा संरक्षण)|मुंबई|हैदराबाद|सिंगापुर|यूरोप|अमेरिका|विदेश|सर्वर/i;
+  const withoutBoard = (text: string) => text.replaceAll('Data Protection Board of India', '');
+
+  it.each(LANGUAGES)('%s: while the line is open, no text names a place', (l) => {
+    expect(STORAGE_PLACE_LINE).toBeNull();
+    expect(PLACE.exec(withoutBoard(render(l)))).toBeNull();
+    // Nor a mark that something is missing here.
+    expect(render(l)).not.toMatch(/storagePlace|OPEN|TODO/);
+  });
+  it('the check finds a place when there is one', () => {
+    for (const s of [
+      'stored in India',
+      'a region in Europe',
+      'भारत में रखे जाते हैं',
+      'सिंगापुर में',
+    ]) {
+      expect(PLACE.test(withoutBoard(s)), s).toBe(true);
+    }
+  });
+  it.each(LANGUAGES)('%s: a filled line stands under "Who sees it" and nowhere else', (l) => {
+    const place = { en: 'Sample line about a place.', hi: 'जगह के बारे में नमूना पंक्ति।' };
+    const text = renderNoticeV3(input(l), place);
+    expect(cardOf(text, 'access')).toContain(`- ${place[l]}`);
+    expect(text.split(place[l])).toHaveLength(2);
+    expect(text.replace(`- ${place[l]}\n`, '')).toBe(render(l));
+    // The text that the database will hold has the place for it, in both languages.
+    expect(template(l).split('\n')).toContain('{{storagePlace}}');
+  });
+});
+
+describe('the texts of v3', () => {
+  it.each(LANGUAGES)('%s: every line is shown, in the five cards the app knows', (l) => {
+    const text = render(l);
+    const parts = splitNotice(text);
+    expect(parts.sections.map((s) => s.key)).toEqual([...NOTICE_SECTIONS]);
+    const shown = [
+      ...[parts.title, parts.intro],
+      ...parts.sections.flatMap((s) => [`[[${s.key}]] ${s.title}`, ...s.lines]),
+    ];
+    expect(shown).toEqual(text.split('\n').filter((line) => line !== ''));
+    expect(text.length).toBeLessThan(20_000);
+    expect(template(l)).toBe(template(l).normalize('NFC').trim());
+  });
+  it('both languages have the same shape', () => {
+    const shape = (l: NoticeLanguage) =>
+      render(l)
+        .split('\n')
+        .map((x) => /^(\[\[[a-z]+\]\]|- |$)/.exec(x)?.[0] ?? 'text')
+        .join('|');
+    expect(shape('hi')).toBe(shape('en'));
+  });
+  it('promises nothing that is not so, and accuses nobody', () => {
+    const en = render('en');
+    // v2 said that no other picture is sent; v3 sends the ones it names.
+    expect(en).not.toContain('any other picture');
+    expect(en).toContain('send any picture or sound that is not named above');
+    expect(en).toContain('Files are compared, never faces.');
+    expect(en).toContain('It is typed and optional');
+    for (const l of LANGUAGES) {
+      expect(render(l)).not.toMatch(/cheat|suspic|fraud|dishonest|violation|gaze|IP address/i);
+      expect(render(l)).not.toMatch(/धोखा|संदेह|बेईमान|उल्लंघन/);
+    }
+  });
+  it('refuses a field that could forge a line, as v2 does', () => {
+    for (const bad of ['', 'A\nB', '[[never]] x', '{{x}}']) {
+      expect(() => render('en', { fiduciaryName: bad })).toThrow('field refused');
+      expect(() => render('en', { grievanceContact: bad })).toThrow('field refused');
+    }
+  });
+});

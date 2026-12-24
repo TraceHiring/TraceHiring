@@ -88,7 +88,7 @@ const isOn = (settings: Readonly<Record<string, unknown>>, signal: CatalogSignal
 };
 
 /** A template line that is only `{{name}}` goes away when its value is empty. */
-const dropEmptyLines = (template: string, values: Readonly<Record<string, string>>) => {
+export const dropEmptyLines = (template: string, values: Readonly<Record<string, string>>) => {
   const used = { ...values };
   const kept = template.split(/\r\n?|\n/).filter((line) => {
     const name = /^\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}[ \t]*$/.exec(line)?.[1];
