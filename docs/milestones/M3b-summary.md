@@ -35,7 +35,7 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 
 | Line | Proof (spec §14) | Status |
 | --- | --- | --- |
-| Voice audio uploaded within 2 minutes after submit at 512 kbit/s | AT-M3b-01 `e2e/tests/m3b-voice-gate.spec.ts`; 15, 16 | green on Linux (51507089319 on `feb9092e`); units in verify. Numbers: section 4 |
+| Voice audio uploaded within 2 minutes after submit at 512 kbit/s | AT-M3b-01 `e2e/tests/m3b-voice-gate.spec.ts`; 15, 16 | green on Linux (51524317311 on `8ccd2dab`; the final run: close record); units in verify. Numbers: section 4 |
 | No camera or microphone before a consent record | AT-M3b-02 `m3b-consent-gate.spec.ts`; 03 | green on Linux (51414578513), four cases; guard in verify |
 | Withdrawal only through the explicit action | AT-M3b-04 `m3b-withdrawal.spec.ts`; 05 | green on Linux (51414578513), also on hold and during an upload; units in verify |
 | axe clean on every candidate screen, English and Hindi | AT-M3b-06 `m3b-axe.spec.ts` | green on Linux (51414578513): 45 states, each in English and Hindi, no finding |
@@ -125,7 +125,7 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | A-D1-07, C-23 | The browser tests run on every pull request to `main`, and a skipped run does not count | Workflow done (`270a35e7`), closes with the M3b merge. The setting "branches up to date" of the ruleset is the founder's |
 | A-D1-09 | A second candidate's link in one tab never opens the first one's test; a closed page asks again | `e2e/tests/m3a-links.spec.ts`, green on Linux; real devices: DC-M3b-8, founder |
 | C-21 | Critical-module coverage list | Section 3: done but for triggers, grants and the last TypeScript run |
-| C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01 `m3b-voice-gate.spec.ts`, green on Linux (51507089319), section 4 |
+| C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01 `m3b-voice-gate.spec.ts`, green on Linux (51524317311), section 4 |
 | C-57, C-58, C-59, C-60, C-61 | Consent gate; withdrawal; axe and keyboard; rule 8 allow-list; practice, status page, reload during a late upload | AT-M3b-02, 04, 06, 07, 25, 10, 20, 31, 37, green on Linux (51414578513) |
 | C-63 | Wave 0 code that no reviewer saw (`a1f8923`, and `8c49334` to `072fc40`) | Read and closed by the M3b REVIEW |
 | C-94 | W3-LOW-1 | Accepted for the beta, section 5 |
@@ -148,7 +148,8 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 - **It costs a candidate more than those seconds (M3B-REV-19).** Whoever used a code in the window can wait up to 10 minutes for the next one that works. A start whose answer was lost has given its grant: until that has run out, the length of the test, the time can be neither moved nor the invitation revoked. Nobody can log in again to a test that runs, so a page that is closed in the window stays out until the edge is new.
 - No case was found in which an answer is lost.
 - **Before it:** a grievance contact for every org (without it nobody can consent to a new test), no open lobby or test. If the job stops between api and edge, run it again at once.
-- **No manual start with the browser jobs on staging** (`run_e2e`) before the check of the reports covers that job (section 5, R-41). The deploy itself does not need it.
+- **No start of the staging browser job** before the check of the reports covers it (section 5, R-41): its input `run_e2e_staging` is off by default. The deploy itself does not need it.
+- **If the migration step stops with a lock timeout, start the job again;** nothing is half applied. Each of the 14 M3b migrations gives up after 5 seconds of waiting for a lock (M3B-REV-17), because one that waits behind a long transaction would hold every candidate behind itself. Staging was last deployed from `main` at `b87dc941` (run 51260358317); the newest migration there is `20261222090000`, so none of the 14 has been applied.
 - **A small tolerant change** (drop unknown fields of an answer instead of refusing it, in that file and in `apps/recruiter/src/api/client.ts`) does not help this deploy, because the strict reader is the one that runs already. It would make later deploys harmless and matters from production's second one on. It loosens a check that a security review asked for, so it needs one: proposed for M8, not built.
 
 ## 9. How to demo
@@ -169,3 +170,16 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | Whoever deletes the start photo of somebody who never started, without a withdrawal (retention), also clears `photo:uploads` in the InviteOtpDO: the status page reads it | M7 |
 | The language of each question for screen readers in a mixed test | M5 |
 | A help window that a reconnect closes (Wave 1, D3) | M4 |
+
+## 11. Close record
+**Not closed yet.** What the close needs, and where it stands on 2026-12-24:
+
+| Step | State |
+| --- | --- |
+| Review | `docs/reviews/M3b.md` on `m3b/review`: BLOCK on `765288dc`, then "Confirmation 1" on `f8064e12`: PASS WITH CONDITIONS, both High findings closed |
+| FIX round | Every finding has a fix or a ruling: `docs/progress/m3b-fix-round.md` |
+| Fresh reviews of everything after `d1c848e9` | Database, spec and security: PASS WITH FINDINGS, none Blocking or High; three Mediums and the Lows are fixed, with a confirming look |
+| Full `pnpm verify`, Linux CI and the outage run on the final commit | The lead names the commit and the runs to the supervisor; they are written here with the close |
+| "Confirmation 2" of the REVIEW chat | After those runs |
+| Merge into `main`, staging | The supervisor, once all of that is green (the founder allowed it); section 8 first |
+| Before M8 | The deferred rows of section 5, the phone test, the native review of the Hindi texts |

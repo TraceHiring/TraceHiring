@@ -20,7 +20,7 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-14 | Fixed as W2-2 says; ruled so by supervisor 2. Closed for `consents` only: the state **and the time** (`sessions.withdrawn_at`) of the session, and the state of the invitation, still tell an assigned reviewer (asked of the database: 6 of 6, 12 of 12): owner M6, summary section 5 | `53d3491b` |
 | M3B-REV-15 | Fixed; closed drives too, found by the database review of the fixes | `3c31d425`, `20261224140000` |
 | M3B-REV-16 | Done: 28 more cases, each named constraint was dropped once and its cases failed; the coverage list is merged with it | `3c31d425`, `53d3491b`, `720b435f` |
-| M3B-REV-17 | With the second writer (branch `m3b/fix-tests`), not there yet. **Before the first staging deploy** | |
+| M3B-REV-17 | Done, in the files and not in `ci.yml`: the session pooler of staging drops the setting when it is given from outside. One line in each of the 14 M3b migrations, and `check-migrations.mjs` asks for it from there on | `9c46d894`, `3ffd7808` |
 | M3B-REV-18 | Accepted by supervisor 2, summary section 5; owner M8 | |
 | M3B-REV-19 | Done: summary section 8 | this commit |
 | M3B-REV-20 | Fixed | `757cc0dc` |
@@ -38,7 +38,7 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-28 (Medium) | Fixed, for the pictures of a question too; spec FIX-7. **Other places that load once:** the start of a section asks again by itself until it has an answer; the parts of a test are loaded again by themselves, help and the withdrawal dialog by their button; the status page, the notice and the times to choose from have "Try again", and no clock runs there | `64c29ccc` |
 | M3B-REV-29 | Accepted by supervisor 2 with conditions, all met: spec FIX-8, a case in `spoken.test.tsx`, summary section 5 | `64c29ccc` |
 | M2-48 | Done: the backfill, a policy without a grant, an insert column nobody names. `private.mirror_session` stays: no role may execute it, but 57 places of the D1 tests make their rows with it; owner M7 | `d9d5c862` |
-| A-AUD-22, A-D1-14 with M1-38 | With the second writer, not there yet | |
+| A-AUD-22, A-D1-14 with M1-38 | Done: the scanner knows the project's own secret shapes; CI uploads only browser reports that were read and found clean; a pin of the Playwright switch. The staging job: M8, R-41 | `9fb02432`, `ad0f587f`, `c6159fd1`, `cc0b600e`, `8146861d`, `0cc22dc4` |
 
 **A wrong commit message:** `f8064e12` says "three leftovers go (M2-48)", which is the message of `d9d5c862`. It holds something else: the scan of axe starts at
 the top of the page (`e2e/support/m3b.ts`), and the keyboard run makes the view small without the window (`e2e/tests/m3b-keyboard.spec.ts`), after CI run
@@ -83,7 +83,7 @@ link before a send, and a card below the cutoff, had no case (added); the row of
 | SEC-2 | **Medium.** The sound check of the device check did not follow FIX-3, and a camera prompt answered late started it | Fixed: the step goes as a whole; nothing starts behind the dialog |
 | SEC-3, SEC-4 | Low. The start photo did not follow it either; a dead "Try again" at a refused microphone | Fixed |
 | SCR-1 | **Medium.** The staging browser job ran on every manual start from a milestone branch, although its reports are not checked yet (R-41) | An input of its own, off by default |
-| SCR-2 to SCR-6 | Low. Packings the report check did not know, a folder emptied once, shapes the scanner missed, ways around the lock rule, one more guard | With the writer, `m3b/fix-scripts` |
+| SCR-2 to SCR-6 | Low. Packings the report check did not know, a folder emptied once, shapes the scanner missed, ways around the lock rule, one more guard | Fixed |
 
 **Confirming look** by the same reviewer at `6cedcb03`: SEC-1 to SEC-4 closed, nobody is locked out; three new Lows, all from "Withdraw" pressed while "Start test" is under way (CL-1 to CL-3): the answer
-"the test runs" lifted the rule, a start that still waited for its code was sent afterwards, and a reload right after the start lost the rule. Fixed in the commit that adds this line.
+"the test runs" lifted the rule, a start that still waited for its code was sent afterwards, and a reload right after the start lost the rule. Fixed in `8301a5ee`.
