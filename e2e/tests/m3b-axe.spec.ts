@@ -1,17 +1,33 @@
 // axe-core on the candidate's screens in a real Chromium against the local stack, in Hindi and in English
 // (specs/m3b-candidate-experience.md B-33, §4.6, AT-M3b-06, and AT-M3b-24's part in a browser). One candidate goes the whole way
-// in Hindi, from the link to the withdrawal; three others reach the states that this way does not pass. Each screen is scanned
-// in both languages, and nothing on it may be left in the other one.
+// in Hindi, from the link to the withdrawal; others reach the states that this way does not pass: what is refused, what does not
+// arrive, and a time that is moved. Each screen is scanned in both languages, and nothing on it may be left in the other one.
+// The screens of a drive's time (M2) are the only ones on answers that this file makes up: the link of a drive's invitation is
+// only in an email that the local jobs Worker does not hand on, so no spec can open one (candidate-ui.ts, DRIVE_COPY).
 // On hold, and the status page then: m3b-voice-hold.spec.ts (HOLD_STATES).
 // Skipped unless E2E_LOCAL=1. Synthetic data only; no failure message holds a token, link or code.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { typeQuietly, type CandidateUi } from '../support/candidate-ui.js';
 import { readDb } from '../support/db.js';
-import { sleep } from '../support/http.js';
+import { env, sleep } from '../support/http.js';
 import { M3A_COPY, M3aRun, POLICY, setNetwork } from '../support/m3a.js';
 import { axeFindings, publishSpoken, type SpokenShape } from '../support/m3b.js';
-import { onOwnDevice, sideBySide } from '../support/m3b-screens.js';
+import {
+  answerInstead,
+  breakPart,
+  confirmWithdrawal,
+  dialogOf,
+  holdRequests,
+  onOwnDevice,
+  openDialog,
+  openLinkTo,
+  partFile,
+  SCREEN_COPY,
+  sideBySide,
+  stopRequests,
+  takeBack,
+} from '../support/m3b-screens.js';
 import {
   beginRecording,
   expectAllTracksOff,
@@ -42,6 +58,54 @@ const SHAPE: SpokenShape = {
 
 /** Every state that has to be scanned (§4.6 and what stands between its states), by the words that only this screen shows. */
 const STATES = {
+  // Before anything can be opened, and when it cannot.
+  'link being opened': {
+    en: 'One moment while we check your link.',
+    hi: 'एक क्षण रुकें, हम आपका लिंक जाँच रहे हैं।',
+  },
+  'no link': {
+    en: /^Open the test link from your invitation email\./,
+    hi: /^अपने आमंत्रण ईमेल से टेस्ट का लिंक खोलें।/,
+  },
+  'link taken back': {
+    en: /^This invitation is no longer valid\./,
+    hi: /^यह आमंत्रण अब मान्य नहीं है।/,
+  },
+  'service out of reach': {
+    en: 'We could not reach the test service. Check your connection and try again.',
+    hi: 'हम टेस्ट सेवा तक नहीं पहुँच सके। अपना कनेक्शन देखें और फिर से कोशिश करें।',
+  },
+  // A part of the page that does not arrive: in place of the step, and beside it.
+  'a step that did not load': { en: 'There is a problem', hi: 'एक समस्या है' },
+  'help that did not load': {
+    en: /^This part of the page could not be opened\. Check your connection and try again\./,
+    hi: /^पेज का यह हिस्सा नहीं खुल सका। अपना कनेक्शन देखें और फिर से कोशिश करें।/,
+  },
+  'help that did not load, in the test': {
+    en: /^This part of the page could not be opened\. Your test goes on\./,
+    hi: /^पेज का यह हिस्सा नहीं खुल सका। आपका टेस्ट चल रहा है।/,
+  },
+  'the test did not load': {
+    en: /^We could not open your test on this page yet\./,
+    hi: /^हम इस पेज पर आपका टेस्ट अभी नहीं खोल सके।/,
+  },
+  'the test broke': {
+    en: /^Your test stopped on this page\./,
+    hi: /^इस पेज पर आपका टेस्ट रुक गया है।/,
+  },
+  // The time of a drive's test (M2).
+  'time, too early': { en: 'Your test is not open yet', hi: 'आपका टेस्ट अभी खुला नहीं है' },
+  'time, missed, a new one offered': {
+    en: 'The time to start this test has ended. You can choose a new time once.',
+    hi: 'यह टेस्ट शुरू करने का समय समाप्त हो गया है। आप एक बार नया समय चुन सकते हैं।',
+  },
+  'time, before the code': { en: 'Change your test time', hi: 'अपने टेस्ट का समय बदलें' },
+  'time, the choice': { en: 'Times you can choose', hi: 'आप ये समय चुन सकते हैं' },
+  'time, none chosen yet': {
+    en: 'Choose a new time before you confirm.',
+    hi: 'पुष्टि करने से पहले नया समय चुनें।',
+  },
+  'time, changed': { en: 'Your test time has changed', hi: 'आपके टेस्ट का समय बदल गया है' },
   // The invitation and the practice test.
   invitation: {
     en: /^We will email a 6-digit code to the address .* Nothing starts until you enter it\.$/,
@@ -121,6 +185,10 @@ const STATES = {
     en: 'Withdraw from this test?',
     hi: 'क्या आप इस टेस्ट के लिए अपनी सहमति वापस लेना चाहते हैं?',
   },
+  'a withdrawal that nobody confirmed': {
+    en: 'We could not confirm your withdrawal. It may not be recorded.',
+    hi: 'हम सहमति की वापसी की पुष्टि नहीं कर सके। हो सकता है कि यह दर्ज न हुई हो।',
+  },
   'finish the section?': {
     en: 'Finish this section?',
     hi: 'क्या आप यह भाग समाप्त करना चाहते हैं?',
@@ -131,6 +199,14 @@ const STATES = {
   },
   'written question': { en: 'Your answer', hi: 'आपका उत्तर' },
   'spoken question, preparing': { en: 'I’m ready', hi: 'मैं तैयार हूँ' },
+  'spoken question, leave it without an answer?': {
+    en: 'Leave this question without an answer?',
+    hi: 'क्या इस प्रश्न को बिना उत्तर के छोड़ना है?',
+  },
+  'spoken question, leave it while recording?': {
+    en: 'You are still recording',
+    hi: 'रिकॉर्डिंग अभी चल रही है',
+  },
   'spoken question, recording': { en: 'Stop and save', hi: 'रोकें और सहेजें' },
   'spoken question, saved': { en: 'Saved', hi: 'सहेजा गया' },
   'spoken question, microphone denied': {
@@ -150,6 +226,10 @@ const STATES = {
   'receipt, an answer is being sent': {
     en: 'Your spoken answers are still being saved. Keep this page open.',
     hi: 'आपके बोले हुए उत्तर अभी सहेजे जा रहे हैं। यह पेज खुला रखें।',
+  },
+  'status page, an answer is being sent': {
+    en: /^\d+ of \d+ parts are saved\.$/,
+    hi: /^\d+ में से \d+ हिस्से सहेजे गए हैं।$/,
   },
   receipt: { en: 'Your spoken answers are saved.', hi: 'आपके बोले हुए उत्तर सहेज लिए गए हैं।' },
   'status page, before the code': {
@@ -292,8 +372,15 @@ const theWholeWayInHindi = async (context: BrowserContext): Promise<void> => {
   await hi.field('answer').fill('एक क्यू, और दोबारा कोशिश।');
   await hi.button('next').click();
   await scan(ui, 'spoken question, preparing');
+  await hi.button('cannotSpeak').click();
+  await scan(ui, 'spoken question, leave it without an answer?');
+  await hi.button('goBack').click();
   await hi.button('ready').click();
   await scan(ui, 'spoken question, recording');
+  // The section of the first question is closed, and it can still be looked at.
+  await page.getByRole('button', { name: /^प्रश्न 1, कुल 3/ }).click();
+  await scan(ui, 'spoken question, leave it while recording?');
+  await hi.button('keepRecording').click();
   await hi.button('stop').click();
   await scan(ui, 'spoken question, saved');
   await hi.button('submit').click();
@@ -364,6 +451,9 @@ const aSlowLine = async (context: BrowserContext): Promise<void> => {
   await expect(voiceItem(page)).toBeVisible({ timeout: 60_000 });
   await ui.submit();
   await scan(ui, 'receipt, an answer is being sent');
+  await ui.button(SCREEN_COPY.statusEntry).click();
+  await expect(ui.heading(SCREEN_COPY.statusTitle)).toBeVisible();
+  await scan(ui, 'status page, an answer is being sent');
   await letGo();
   await expect(page.getByText(VOICE_COPY.uploadDone, { exact: true })).toBeVisible({
     timeout: 60_000,
@@ -409,6 +499,127 @@ const nothingAllowed = async (): Promise<void> => {
   }
 };
 
+const RESOLVE = /\/v1\/invite\/resolve$/;
+
+/** Nothing to open, nobody who answers, an answer that takes its time, parts that do not arrive, and a link that was taken back. */
+const noWayIn = async (context: BrowserContext): Promise<void> => {
+  const page = await context.newPage();
+  const ui = await run.candidate(page);
+  const en = inLanguage(page, 'en');
+  const { token } = await run.invite(`no-way-in-${RUN}`);
+  await page.goto(new URL('/i', env('E2E_CANDIDATE_URL')).href);
+  await scan(ui, 'no link');
+  const reach = await stopRequests(page, RESOLVE);
+  await openLinkTo(ui, token, 'Something went wrong');
+  await scan(ui, 'service out of reach');
+  await reach();
+  const answer = await holdRequests(page, RESOLVE);
+  await en.button('again').click();
+  await scan(ui, 'link being opened');
+  answer();
+  await expect(ui.heading('Confirm it is you')).toBeVisible();
+
+  const bringHelp = await stopRequests(page, partFile('HelpPanel'));
+  await en.button('help').click();
+  await scan(ui, 'help that did not load');
+  await en.button('close').click();
+  await bringHelp();
+  const bringPractice = await stopRequests(page, partFile('Practice'));
+  await en.button('practice').click();
+  await scan(ui, 'a step that did not load');
+  await bringPractice();
+  await en.button('again').click();
+  await expect(page.getByText(STATES['practice, choice'].en, { exact: true })).toBeVisible();
+
+  const gone = await run.invite(`taken-back-${RUN}`);
+  await takeBack(run, context.request, gone);
+  await openLinkTo(ui, gone.token, SCREEN_COPY.noLinkTitle);
+  await scan(ui, 'link taken back');
+};
+
+/** A test that runs, on a page that is loaded again: its help, then the test itself does not arrive, or breaks. */
+const partsMissing = async (context: BrowserContext): Promise<void> => {
+  const page = await context.newPage();
+  const ui = await run.candidate(page);
+  const en = inLanguage(page, 'en');
+  await run.enter(ui, await run.invite(`parts-${RUN}`));
+  const bringHelp = await stopRequests(page, partFile('HelpPanel'));
+  await page.reload();
+  await expect(ui.question(1, run.items)).toBeVisible();
+  await en.button('help').click();
+  await scan(ui, 'help that did not load, in the test');
+  await en.button('close').click();
+  await bringHelp();
+  await stopRequests(page, partFile('Test'));
+  await page.reload();
+  await scan(ui, 'the test did not load');
+  // The page tries again by itself too, so the broken one has to be there before the way is free.
+  const mendTest = await breakPart(page, partFile('Test'));
+  await en.button('again').click();
+  await scan(ui, 'the test broke');
+  await mendTest(); // everything that stood in the way of this file goes
+  await page.reload();
+  await expect(ui.question(1, run.items)).toBeVisible();
+
+  await stopRequests(page, /\/v1\/session\/withdraw$/);
+  await en.button('help').click();
+  await openDialog(ui);
+  await confirmWithdrawal(ui);
+  const dialog = dialogOf(page);
+  await expect(dialog.getByText(SCREEN_COPY.unconfirmed)).toBeVisible();
+  await dialog.getByRole('button', { name: SCREEN_COPY.close, exact: true }).click();
+  await scan(ui, 'a withdrawal that nobody confirmed');
+};
+
+/** The three screens of a drive's time (M2), from "too early" to a new time. See the top of the file for the answers. */
+const anotherTime = async (context: BrowserContext): Promise<void> => {
+  const page = await context.newPage();
+  const ui = await run.candidate(page);
+  const en = inLanguage(page, 'en');
+  const HOUR = 3_600_000;
+  const now = Math.floor(Date.now() / HOUR) * HOUR;
+  const inHours = (n: number) => new Date(now + n * HOUR).toISOString();
+  let phase = 'wait_lobby';
+  await answerInstead(page, {
+    '/v1/invite/resolve': () => ({
+      ...{ state: 'sent', title: TEST_NAME, durationMinutes: 60 },
+      schedule: {
+        ...{ mode: 'scheduled', phase, slotStartsAt: inHours(24) },
+        ...{ lobbyOpensAt: inHours(23), startWindowEndsAt: inHours(25) },
+      },
+    }),
+    '/v1/otp/request': () => ({
+      ...{ resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' },
+    }),
+    '/v1/otp/verify': () => ({ portalToken: 'made.for.e2e', expiresAt: inHours(2) }),
+    '/v1/portal/slots': () => ({
+      slots: [
+        { slotId: randomUUID(), startsAt: inHours(24), available: true },
+        { slotId: randomUUID(), startsAt: inHours(48), available: true },
+        { slotId: randomUUID(), startsAt: inHours(72), available: false },
+      ],
+    }),
+    '/v1/portal/reschedule': () => ({ ok: true, slotStartsAt: inHours(48) }),
+  });
+  await openLinkTo(ui, randomBytes(32).toString('base64url'), 'Your test is not open yet');
+  await scan(ui, 'time, too early');
+  phase = 'reschedule_offer';
+  await en.button('checkAgain').click();
+  await scan(ui, 'time, missed, a new one offered');
+  await en.button('moveTime').click();
+  await scan(ui, 'time, before the code');
+  await en.button('sendCode').click();
+  await typeQuietly(en.field('code'), '000000');
+  await en.button('continue').click();
+  await scan(ui, 'time, the choice');
+  await en.button('confirmTime').click();
+  await scan(ui, 'time, none chosen yet');
+  // The time there is now and the one that is full cannot be chosen.
+  await page.getByRole('radio', { disabled: false }).check();
+  await en.button('confirmTime').click();
+  await scan(ui, 'time, changed');
+};
+
 const under18 = async (context: BrowserContext): Promise<void> => {
   const ui: CandidateUi = await run.candidate(await context.newPage());
   const invitation = await run.invite(`minor-${RUN}`);
@@ -447,7 +658,13 @@ test('every screen in Hindi and in English has no WCAG 2.2 AA finding and no wor
     'the whole way in Hindi': () => onOwnDevice(browser, 'hindi', theWholeWayInHindi),
     'a slow line': () => onOwnDevice(browser, 'slow', aSlowLine),
     'nothing allowed': nothingAllowed,
-    'under 18': () => onOwnDevice(browser, 'minor', under18),
+    'parts that do not arrive': () => onOwnDevice(browser, 'parts', partsMissing),
+    // Short ones, one after the other: each candidate more at once slows the recordings of the others down.
+    'under 18, no way in, another time': async () => {
+      await onOwnDevice(browser, 'minor', under18);
+      await onOwnDevice(browser, 'no-way-in', noWayIn);
+      await onOwnDevice(browser, 'another-time', anotherTime);
+    },
   });
   // A state without a scan is a failure, in each language.
   const wanted = Object.keys(STATES).flatMap((s) => [`${s}, en`, `${s}, hi`]);

@@ -142,6 +142,61 @@ describe('owners and admins', () => {
     expect(calls.at(-1)?.body).toMatchObject({ version: 6 });
   });
 
+  it('what is typed while a save runs stays, and the page says that it is not saved yet', async () => {
+    let answer: () => void = () => undefined;
+    const { el, calls } = await mount((call) =>
+      call.method === 'PUT'
+        ? {
+            body: { ...(call.body as object), version: 5 },
+            after: new Promise<void>((resolve) => {
+              answer = resolve;
+            }),
+          }
+        : stored()(call),
+    );
+    await el.type(el.field(LABELS.name), '  First name ');
+    await save(el);
+    await el.type(el.field(LABELS.email), 'later@example.test');
+    answer();
+    await el.settle();
+    // The answer of the server for what was sent, and the words that came after it.
+    expect(el.field(LABELS.name).value).toBe('First name');
+    expect(el.field(LABELS.email).value).toBe('later@example.test');
+    expect(el.container.querySelector('[role="status"]')?.textContent).toBe(
+      'Saved. What you typed after that is not saved yet.',
+    );
+    await save(el);
+    answer();
+    await el.settle();
+    expect(calls.at(-1)?.body).toMatchObject({
+      fiduciaryName: 'First name',
+      supportEmail: 'later@example.test',
+      version: 5,
+    });
+    expect(el.container.querySelector('[role="status"]')?.textContent).toBe('Saved.');
+  });
+
+  it('a field typed again while its own save runs keeps the newer words', async () => {
+    let answer: () => void = () => undefined;
+    const { el } = await mount((call) =>
+      call.method === 'PUT'
+        ? {
+            body: { ...(call.body as object), version: 5 },
+            after: new Promise<void>((resolve) => {
+              answer = resolve;
+            }),
+          }
+        : stored()(call),
+    );
+    await el.type(el.field(LABELS.name), 'First name');
+    await save(el);
+    await el.type(el.field(LABELS.name), 'Second name');
+    answer();
+    await el.settle();
+    expect(el.field(LABELS.name).value).toBe('Second name');
+    expect(el.container.querySelector('[role="status"]')?.textContent).toContain('not saved yet');
+  });
+
   it('another failure shows the fixed text and keeps the typed values', async () => {
     const { el } = await mount((call) =>
       call.method === 'PUT' ? failure(503, 'unavailable') : stored()(call),
