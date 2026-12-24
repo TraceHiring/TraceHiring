@@ -2,7 +2,7 @@
 // global allowlist regex is anchored (S1.4 N10-N13 security re-review). Real gitleaks, required on every
 // machine and in CI; these tests fail, never skip, if it is missing.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -169,6 +169,88 @@ describe('real gitleaks with the repository config (run at the repository root)'
         `${NAME}:\`${kept(() => `${['sb', 'publishable', body(24)].join('_')}.${body(16)}`)}\``,
       ),
     ).toContain('generic-api-key');
+  });
+
+  // Audit A-024 (A-AUD-22): the shapes of the project's own most valuable secrets. Every value is made here, at run time.
+  const digit = (make) => {
+    for (;;) {
+      const s = make();
+      if (/[0-9]/.test(s)) return s;
+    }
+  };
+  const password = () => digit(() => randomAlnum(20));
+  const base64 = () => digit(() => randomBytes(32).toString('base64'));
+  const url = (pw, { scheme = 'postgresql', user = 'postgres', host = 'db.example.test' } = {}) =>
+    `${scheme}://${user}:${pw}@${host}:5432/postgres`;
+  const jwk = (type, options) =>
+    generateKeyPairSync(type, options).privateKey.export({ format: 'jwk' });
+  const ec = () => jwk('ec', { namedCurve: 'P-256' });
+  const literal = (key) =>
+    `{ ${Object.entries(key)
+      .map(([k, v]) => `${k}: '${v}'`)
+      .join(', ')} }`;
+
+  it.each([
+    ['a pooler URL in an env line', () => `X=${url(password(), { user: 'postgres.abcdefgh' })}`],
+    ['the short scheme, in code', () => `connect('${url(password(), { scheme: 'postgres' })}')`],
+    ['a percent-encoded password', () => url(`${randomAlnum(8)}%40%2F${randomAlnum(4)}`)],
+    ['a short password', () => url(digit(() => randomAlnum(6)))],
+    ['another password on this computer', () => url(password(), { host: '127.0.0.1' })],
+    ['the local default password elsewhere', () => url('postgres')],
+    ['a placeholder with something behind it', () => url(`\${PW}${randomAlnum(8)}`)],
+  ])('postgres-url-password: %s', (_name, line) => {
+    expect(rules(line())).toContain('postgres-url-password');
+  });
+
+  it.each([
+    ['JSON', () => JSON.stringify(ec())],
+    ['JSON over several lines', () => JSON.stringify(ec(), null, 2)],
+    ['JSON inside a string', () => JSON.stringify({ key: JSON.stringify(ec()) })],
+    ['an env line', () => `KEY='${JSON.stringify(ec())}'`],
+    ['an object literal', () => `const key = ${literal(ec())};`],
+    ['an Ed25519 key', () => JSON.stringify(jwk('ed25519'))],
+    ['an RSA key', () => JSON.stringify(jwk('rsa', { modulusLength: 2048 }))],
+  ])('private-jwk: %s', (_name, line) => {
+    expect(rules(line())).toContain('private-jwk');
+  });
+
+  it.each([
+    ['a pepper in an env line', () => `MEMBER_INVITE_PEPPER=${base64()}`],
+    [
+      'a pepper in hex, in JSON',
+      () => `{"MEMBER_INVITE_PEPPER":"${randomBytes(32).toString('hex')}"}`,
+    ],
+    ['a key-encryption key in code', () => `KEY_MANAGER_DEV_KEK: '${base64()}',`],
+    ['a name with a version, in YAML', () => `dev_kek_v2: ${base64()}`],
+    [
+      'a database URL without a scheme',
+      () => ['API_DB_URL', `api_login:${password()}@db.example.test/db`].join('='),
+    ],
+    [
+      'a database URL of another scheme',
+      () => `JOBS_DB_URL="${url(password(), { scheme: 'pg' })}"`,
+    ],
+  ])('trace-named-secret: %s', (_name, line) => {
+    expect(rules(line())).toContain('trace-named-secret');
+  });
+
+  it('the three rules pass placeholders, the local default, public keys and code', () => {
+    const lines = [
+      url('${DB_PASSWORD}'),
+      url('<password>', { user: 'postgres.<ref>' }),
+      url('password', { user: 'user' }),
+      url('postgres', { host: '127.0.0.1' }),
+      `JOBS_TEST_DB_URL="${url('scratch', { host: '127.0.0.1' })}"`,
+      'postgresql://db.example.test:5432/postgres',
+      JSON.stringify(
+        generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' }),
+      ),
+      'const pepper = await env.MEMBER_INVITE_PEPPER.get();',
+      'MEMBER_INVITE_PEPPER: SecretsStoreSecret;',
+      "const kek = randomBytes(32).toString('base64');",
+      'SUPABASE_STAGING_DB_URL: ${{ secrets.SUPABASE_STAGING_DB_URL }}',
+    ];
+    expect(rules(lines.join('\n'))).toEqual([]);
   });
 
   it.each(upstreamAllowlistVictims().map((v) => [v.label, v]))('finds %s', (_label, v) => {
