@@ -14,6 +14,8 @@ export interface WithdrawDialogProps {
   send(): Promise<WithdrawOutcome>;
   /** Cancel: nothing was changed, unless a request is already kept. */
   onClose(): void;
+  /** The Cancel button, before `onClose`: the candidate does not want to withdraw, and takes back what nobody has confirmed. */
+  onCancel?: (() => void) | undefined;
   /** After `newCode`: the status page, which asks for one. Null: this page has no link, and the words send to it. */
   onNewCode: (() => void) | null;
 }
@@ -31,7 +33,8 @@ type Now =
 
 const TABBABLE = 'button:not(:disabled), input:not(:disabled)';
 
-export default function WithdrawDialog({ send, onClose, onNewCode }: WithdrawDialogProps) {
+export default function WithdrawDialog(props: WithdrawDialogProps) {
+  const { send, onClose, onCancel, onNewCode } = props;
   const t = useCopy(helpCopy);
   const common = useCopy(commonCopy);
   const problemText = useProblemText();
@@ -165,7 +168,15 @@ export default function WithdrawDialog({ send, onClose, onNewCode }: WithdrawDia
             <label htmlFor={`${id}-understood`}>{t('withdraw.understood')}</label>
           </div>
           <div className={ui.actions}>
-            <button ref={cancel} type="button" className={ui.secondary} onClick={close}>
+            <button
+              ref={cancel}
+              type="button"
+              className={ui.secondary}
+              onClick={() => {
+                onCancel?.();
+                close();
+              }}
+            >
               {t('withdraw.cancel')}
             </button>
             <button type="button" className={ui.button} onClick={withdraw} disabled={!understood}>

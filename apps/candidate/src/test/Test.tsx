@@ -127,6 +127,8 @@ export interface TestProps {
   helpOpen: boolean;
   /** Whether the candidate is about to withdraw: nothing is recorded by itself then (M3B-REV-3). */
   withdrawal?: Withdrawal;
+  /** The candidate takes an unconfirmed withdrawal back (SR-M-1). */
+  onGoOn?: (() => void) | undefined;
   /** Answer edits this device held on the way in that are not in `view` (W2-15). */
   refused?: number;
   /** `refused`, at both ends: answer edits of this device the edge did not take, as far as not told before (W2-16). */
@@ -219,6 +221,7 @@ export function Test({
   voices,
   helpOpen,
   withdrawal = 'none',
+  onGoOn,
   refused = 0,
   onStream,
   onReceipt,
@@ -1173,7 +1176,7 @@ export function Test({
   })();
   const errorLine =
     error === null ? null : t(isSaved ? 'test.submitOffline' : 'test.submitOfflineNotSaving');
-  // A reload while offline would leave the browser's error page and, after a minute, cost a new code (M3A-REV-21); one while
+  // A reload while offline would leave the browser's error page and, after two minutes, cost a new code (M3A-REV-21); one while
   // an answer is being recorded would cut that answer off.
   useLeaveWarning(halt?.kind === 'paused' || isOfflineNow || spoken.running);
   /** W2-10: nothing newer than what the edge has is safe on this device. */
@@ -1232,6 +1235,7 @@ export function Test({
         }}
         disabled={!editable}
         withdrawal={withdrawal}
+        onGoOn={onGoOn}
       />
     );
   };

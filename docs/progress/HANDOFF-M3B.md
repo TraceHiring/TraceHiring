@@ -5,32 +5,25 @@ Kept current on `m3b/integration` by the M3b lead. The repo wins over this file.
 it handed over to **"Trace supervisor 2: M3b to closed beta"** (session `local_6dcf62fe-36fd-41e3-a528-74ecba47b571`): report there with commit, counts and CI run id. A finding that stays open needs its word first.
 
 ## Where we are
-- Milestone **M3b: FIX round** since 2026-12-24. The review (`docs/reviews/M3b.md` on `m3b/review`) said **BLOCK**: 2 High, 9 Medium, 15 Low.
-- **`docs/progress/m3b-fix-round.md` is the main document of this round:** every finding with its state and commit, and how the open ones can be fixed.
-- Both High findings are fixed and reviewed (two PASS WITH FINDINGS). The REVIEW chat has not confirmed them yet; M4 waits for that.
-- Last green Linux CI: 51494584196 on `d1c848e9` (five jobs, 60 browser tests). The run on `d0846c6b` failed in two browser tests because of the new bar with the times
-  (axe could not work out a contrast under it; a window in full screen cannot be resized). Both are corrected in `f8064e12` (its message is wrong, see `m3b-fix-round.md`), **not proved yet**:
-  read the CI run of the tip first.
-- Last database gate: `pnpm test:rls` on 2026-12-24, 87 files, 6,473 rls and 180 catalog assertions, all races. No full `pnpm verify` in this round yet.
+- Milestone **M3b: FIX round**, its last part. **`docs/progress/m3b-fix-round.md` is the main document:** every finding with its state and commit.
+- **The REVIEW chat** (`local_4cf52eb3-1724-42fa-b66c-7c3d83e5230c`) confirmed both High findings and CONF-2 on `f8064e12`; REV-9 is closed. **M4 has started** from `fba3f648` on its own branch.
+- **Both outage gates passed on M3b code** (REV-10): run 51505005136 on `fba3f648`, 20 minutes without a network and 30 without Postgres. Once more on the final commit.
+- Every finding of the review has a fix or a ruling. What the fresh reviews of everything after `d1c848e9` found is in the same document: database and spec PASS WITH FINDINGS.
+- Last database gate on a fresh database: 6,521 rls and 180 catalog assertions; 6,527 expected since `356ddaaa`.
 - Staging runs M3a. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a workflow by hand:
-  the supervisor starts a chaos run on request.
+  the supervisor starts the outage run on request.
 
 ## Next steps, in this order
-1. **CI of the tip.** Fix what is red before anything else.
-2. **The second writer**, branch `m3b/fix-tests`: REV-24, 12, 13 and 8 are merged. Its last three are A-AUD-22 (scanner rules), A-D1-14 with M1-38 (artifact check) and
-   REV-17 (`lock_timeout`). It stood at a permission prompt when this was written. Look at the branch and at its worktree for what is there; do the rest anew.
-3. **The open Lows and REV-11, 19, 26** (`m3b-fix-round.md`). NVDA: "founder's word pending".
-4. **Merge `m3b/coverage`** (`de22dc34`, tests and note only; 20 new assertions still need a fresh reviewer and the full verify) and decide its three leftovers.
-5. **Fresh reviews** of everything after `d1c848e9` (spec, security, database), full serial `pnpm verify`, Linux CI on the exact tip, a chaos run on that commit (ask the
-   supervisor), and the REVIEW chat (`local_4cf52eb3-1724-42fa-b66c-7c3d83e5230c`) confirms: send it the final commit with both runs. The founder allows the merge into `main` and
-   onto staging once all of that is green; **the supervisor merges**. Prepare for it: summary, close record, staging notes (a grievance contact for every org, REV-17, REV-19).
-6. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
+1. **The two writers' branches**, if they are not merged yet: `m3b/fix-scripts` (A-AUD-22 with a tighter allowlist, the check of the browser reports, `lock_timeout`) and
+   `m3b/fix-recruiter` (what REV-24 left).
+2. **A fresh security review** of everything after `d1c848e9`: REV-28 with many candidates who come back together, the check of the reports, the scanner rules, `lock_timeout`, the wrangler patch.
+   Fix what it finds, then a confirming look.
+3. **Full serial `pnpm verify`**, push, and read the Linux CI on exactly that commit, `e2e-local` too.
+4. **Name the commit to the supervisor**, who starts the outage run on it, and then to the REVIEW chat with both runs. The founder allows the merge into `main` and onto staging once all of that is
+   green; **the supervisor merges**. Bring the run numbers in summary sections 3, 4 and 8 up to the final commit.
+5. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
-## Which tests have been shown to fail when the rule is broken
-- **In unit tests:** every product fix of the table in summary section 6 was seen red first.
-- **Not yet, in a browser:** consent gate, allow-list, withdrawal, status page, axe, keyboard. Patches that break one rule each, with what must fail: `docs/progress/m3b-undo/`
-  (written, not run). For consent gate and allow-list there is none: try a microphone call before the consent and a sound upload from the device check. The
-  reviewer does this on a branch that is never merged.
+**For M4:** say it to the supervisor before a push that changes a migration, `packages/shared`, `session-core.ts` or `session-voice.ts`. M3b's migrations stay within `20261224140000` to `20261224195959`.
 
 ## Open, with an owner
 | What | Owner |
@@ -42,7 +35,6 @@ it handed over to **"Trace supervisor 2: M3b to closed beta"** (session `local_6
 | A test with more than 20 different written rubrics can be published and never scored (`workers/jobs/src/quality/handler.ts`, `quality_too_many_rubrics`; older than M3b) | M5: refuse at publish, or raise the limit |
 | A rule about phones in the test: the plan names one (section 3.2), no source says which | founder, with M4 or M6 |
 | W2R-SEC-4 (M6), the runbook of `withdrawal.unrecorded` (M8) | M6, M8 |
-| W3-LOW-1: the edge's list of recordings names a place, not whose recording it is (`m3b-wave3-review-findings.md`) | M3b FIX |
 | **Order of the first M3b staging deploy: CI's own (api, jobs, edge, pages).** An earlier note here said the reverse; that is worse. What breaks and for how long: `docs/milestones/M3b-summary.md` section 8 | lead, at that deploy |
 ## Rulings of this chat (they win over the text they name)
 - **W3-1:** the edge lists a `voice.start` that was not taken in `refusedSeqs`, unstored as before, and a carried manifest never ends a recording that another page began later.

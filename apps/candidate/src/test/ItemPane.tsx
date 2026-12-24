@@ -53,7 +53,13 @@ export function ItemPane({ api, sessionToken, item, missing, onRetry, ...rest }:
       item={item}
       images={
         media === undefined ? null : (
-          <ItemImages api={api} sessionToken={sessionToken} media={media} lang={rest.lang} />
+          <ItemImages
+            key={item.position}
+            api={api}
+            sessionToken={sessionToken}
+            media={media}
+            lang={rest.lang}
+          />
         )
       }
       {...rest}
