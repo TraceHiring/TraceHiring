@@ -66,7 +66,7 @@ Owner of every row is the M3b FIX round unless it says otherwise.
 | M3B-REV-8 | `e2e/tests/m3b-axe.spec.ts` | axe never visits `resolving`, `unavailable`, `error`, the bar "could not confirm your withdrawal", "leave this question?" and the "part could not be opened" screens, nor the three M2 screens to choose and move a time. The gate says "candidate screens", the summary "every candidate screen" | `flow.ts:38-88` against the visited states | Add the first group; reach the M2 screens or name them with an owner before M8 |
 | M3B-REV-9 | the browser tests | No strict browser test has been shown to fail with its rule broken, and focus style and contrast are caught by nothing else (2,147 unit tests stay green) | Prepared here on three throw-away branches, see "Mutations" | Start the three runs, read them, sharpen what stays green |
 | M3B-REV-10 | `.github/workflows/ci.yml`, `e2e-m3a-chaos` | M3b changed the pause rule, the clocks, the last message and the mirror, but the tests of the M3a exit gate (20 minutes without a network, 30 minutes without Postgres) have not run since | List of all runs of the branch | One run on the fixed commit, before the confirming review |
-| M3B-REV-11 | `docs/milestones/M3b-summary.md` section 5 | Deferred without being allowed or named: NVDA to M8 (the gate lists four clauses, rule 6 adds only the external audit and TalkBack); the real delivery of the extra-time reminder; Safari; help windows as context (M4); spoken tests without a score until M5; "Preview as candidate" (M6) | Summary against `docs/build-order.md` | Add the rows with owner. NVDA needs the founder's word |
+| M3B-REV-11 | `docs/milestones/M3b-summary.md` section 5 | Deferred without being allowed or named: NVDA to M8 (the gate lists four clauses, rule 6 adds only the external audit and TalkBack); the real delivery of the extra-time reminder; Safari; help windows as context (M4); spoken tests without a score until M5; "Preview as candidate" (M6) | Summary against `docs/build-order.md` | Add the rows with owner. NVDA: **settled**, the founder allowed it in M8, before the first real candidate (24 December 2026, passed on by the supervisor). It is no gap of the exit gate any more; the summary still has to name it with owner and date |
 
 ### Low
 | # | Where | Problem and fix |
@@ -169,7 +169,8 @@ eight rights without a case are plain columns of `drives` behind RLS, one is use
 1. REV-1 and REV-2 fixed, test first. Then M4 and M5 may start on PASS WITH CONDITIONS.
 2. In the same FIX round: REV-3 to REV-8 and the rows of REV-11.
 3. Two proofs on the fixed commit: the chaos run (REV-10) and the three mutation runs, read (REV-9).
-4. A Medium that stays open needs a name and an owner before M8. Only REV-8 (the M2 screens) and REV-11 (NVDA) look fit for that.
+4. A Medium that stays open needs a name and an owner before M8. Only REV-8 (the M2 screens) looks fit for that.
+   NVDA (REV-11) has its owner: M8, before the first real candidate (founder, 24 December 2026).
 
 ## For the founder (plain language)
 Not ready to close yet, but close. The most important promises hold: no camera or microphone before consent, nobody under 18 gets
@@ -178,5 +179,5 @@ need fixing first, both about spoken answers on a bad connection. If the line dr
 speak near the end of a section, the end of their answer can be cut off, although they finished in time. And after the test is put
 on hold, the page does not say that recordings are still being sent, so someone may close it too early. Both are small repairs.
 
-**Two things only you can do:** approve the start of four test runs on GitHub (the supervisor's chat is waiting with that question),
-and say whether the test with the NVDA screen reader may move to M8.
+**Nothing waits for you here.** The four test runs on GitHub were started on 24 December. You decided on the same day that the test
+with the NVDA screen reader may be done in M8, before the first real candidate.
