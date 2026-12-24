@@ -933,7 +933,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(55);
+select plan(61);
 -- Fixtures: s1, s2 = sessions of org A, b1 = a session of org B.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -1054,5 +1054,20 @@ select matches(pg_temp.try((select d from dq)), '^42501 new row violates row-lev
 -- ===== No result column (I-M3b-9; rules 1, 2, 6) =====
 select pg_temp.op();
 select is((select string_agg(c.relname || '.' || a.attname, ' ' order by c.relname, a.attnum) from pg_catalog.pg_class as c join pg_catalog.pg_attribute as a on a.attrelid = c.oid where c.oid in ('public.diary_entries'::regclass, 'public.nudges'::regclass) and a.attnum > 0 and not a.attisdropped), 'diary_entries.org_id diary_entries.session_id diary_entries.seq diary_entries.workspace_id diary_entries.kind diary_entries.occurred_at nudges.org_id nudges.session_id nudges.nudge_no nudges.workspace_id nudges.signal_key nudges.shown_at nudges.corrected_at', 'the columns are exactly the spec''s: no text, score, band, flag, outcome or not_used');
+
+-- ===== The workspace keys of both tables alone (M3B-REV-16) =====
+-- The guard copies the workspace from the session. raw() takes it off: a row of session s2 that names its own workspace.
+create function pg_temp.dws(p_seq int, p_org text, p_ws text) returns text language sql as $f$
+  select pg_temp.raw('public.diary_entries', pg_temp.wsql('public.diary_entries', pg_temp.dbase('s2'), jsonb_build_object('seq', p_seq, 'org_id', pg_temp.id(p_org), 'workspace_id', pg_temp.id(p_ws))))
+$f$;
+create function pg_temp.nws(p_no int, p_org text, p_ws text) returns text language sql as $f$
+  select pg_temp.raw('public.nudges', pg_temp.wsql('public.nudges', pg_temp.nbase('s2'), jsonb_build_object('nudge_no', p_no, 'org_id', pg_temp.id(p_org), 'workspace_id', pg_temp.id(p_ws))))
+$f$;
+select is(pg_temp.dws(1, 'A', 'A1'), 'OK 1', 'control: without the guard a diary entry with the workspace of its session is taken');
+select matches(pg_temp.dws(2, 'A', 'A2'), '^23503.*diary_entries_org_id_session_id_workspace_id_fkey', 'diary FK: no other workspace of the org');
+select matches(pg_temp.dws(3, 'B', 'A1'), '^23503.*diary_entries_org_id_session_id_workspace_id_fkey', 'diary FK: nor another org');
+select is(pg_temp.nws(2, 'A', 'A1'), 'OK 1', 'control: without the guard a nudge with the workspace of its session is taken');
+select matches(pg_temp.nws(3, 'A', 'A2'), '^23503.*nudges_org_id_session_id_workspace_id_fkey', 'nudges FK: no other workspace of the org');
+select matches(pg_temp.nws(3, 'B', 'A1'), '^23503.*nudges_org_id_session_id_workspace_id_fkey', 'nudges FK: nor another org');
 select * from finish();
 rollback;

@@ -933,7 +933,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(108);
+select plan(116);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -1186,5 +1186,29 @@ select is(pg_temp.try('select attempt, retake_of from public.session_items'), 'O
 select pg_temp.v('staff');
 select is(pg_temp.try('select attempt, retake_of from public.session_items'), 'OK 0', 'S: nor does a Trace staff member with a live support grant on the org');
 select pg_temp.op();
+
+-- ===== The keys of session_items and media_objects alone (M3B-REV-16) =====
+-- The guards refuse first in every case above. raw() takes them off. ri(n, original, changes): a retake in session v2s with item n, at a
+-- position of its own. ma(item): a recording of that item in session v1.
+create function pg_temp.ri(p_n int, p_of text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.raw('public.session_items', pg_temp.wsql('public.session_items', jsonb_build_object('org_id', s.org_id, 'workspace_id', s.workspace_id,
+    'test_id', s.test_id, 'session_id', s.id, 'section_id', pg_temp.id('va_s'), 'item_version_id', pg_temp.id('va_i' || p_n), 'position', 10 + p_n,
+    'attempt', 2, 'retake_of', pg_temp.id(p_of), 'retake_reason', 'no_audio', 'served_at', '2026-10-14 10:06:00+00'), p_over))
+  from public.sessions as s where s.id = pg_temp.id('v2s_sid')
+$f$;
+create function pg_temp.ma(p_of text) returns text language sql as $f$
+  select pg_temp.raw('public.media_objects', pg_temp.wsql('public.media_objects', jsonb_build_object('org_id', s.org_id, 'workspace_id', s.workspace_id,
+    'test_id', s.test_id, 'session_id', s.id, 'kind', 'voice_answer_audio', 'r2_key', 'synthetic/' || p_of, 'sha256', repeat('a', 64), 'bytes', 1,
+    'mime', 'audio/mp4', 'session_item_id', pg_temp.id(p_of), 'duration_ms', 1, 'complete', true)))
+  from public.sessions as s where s.id = pg_temp.id('v1_sid')
+$f$;
+select is(pg_temp.item('b1_i', 'b1', 'vb', 1, 1), 'OK 1', 'fixture: an item of a session of org B');
+select is(pg_temp.ri(2, 'j1'), 'OK 1', 'control: without the guards a retake of an item of its own session is taken');
+select matches(pg_temp.ri(3, 'j1'), '^23505.*session_items_retake_of_key', 'UNIQUE: an item is retaken once, also from another position');
+select matches(pg_temp.ri(4, 'q1_i'), '^23503.*session_items_retake_of_fk', 'FK: no retake of an item of another session');
+select matches(pg_temp.ri(5, 'b1_i'), '^23503.*session_items_retake_of_fk', 'FK: nor of an item of another org');
+select is(pg_temp.ma('i1'), 'OK 1', 'control: without the guard a recording of an item of its own session is taken');
+select matches(pg_temp.ma('q1_i'), '^23503.*media_objects_session_item_fk', 'FK: no recording of an item of another session');
+select matches(pg_temp.ma('b1_i'), '^23503.*media_objects_session_item_fk', 'FK: nor of an item of another org');
 select * from finish();
 rollback;
