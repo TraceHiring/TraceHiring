@@ -488,7 +488,7 @@ reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_quality_worker;
 set local trace.job_org_id = 'a1000000-0000-4000-8000-000000000001';
-select matches(pg_temp.try($$select id from public.media_objects$$), '^42501 permission denied', 'S: trace_quality_worker has no privilege');
+select is(pg_temp.try($$select id from public.media_objects$$), 'OK 0', 'S: trace_quality_worker sees no picture (M5: it reads the recordings of spoken answers only)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;

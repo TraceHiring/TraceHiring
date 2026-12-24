@@ -63,6 +63,7 @@ select plan(66);
 -- Columns named with the whole words score, scores, band, grade or outcome exist only in quality.scores, quality_cards,
 -- integrity.results and integrity_cards, plus two pointers/raw values that are not results: quality.grader_runs.raw_score
 -- (a per-item grader output that lives in the quality schema) and ruleset_versions.band_rule_version_id (the pinned rule table id).
+-- M5: a number for one item (item_scores) and for one section without a machine-graded question (quality_progress), never a band.
 select is_empty($q$
   select n.nspname || '.' || c.relname || '.' || a.attname
     from pg_catalog.pg_attribute as a join pg_catalog.pg_class as c on c.oid = a.attrelid join pg_catalog.pg_namespace as n on n.oid = c.relnamespace
@@ -70,8 +71,9 @@ select is_empty($q$
      and a.attnum > 0 and not a.attisdropped
      and a.attname ~ '(^|_)(score|scores|band|grade|outcome)(_|$)'
      and (n.nspname, c.relname) not in (('quality', 'scores'), ('public', 'quality_cards'), ('integrity', 'results'), ('public', 'integrity_cards'))
-     and (n.nspname, c.relname, a.attname) not in (('quality', 'grader_runs', 'raw_score'), ('public', 'ruleset_versions', 'band_rule_version_id'))
-$q$, 'I-13: score, band, grade and outcome columns exist only in quality.scores, quality_cards, integrity.results and integrity_cards (two named exceptions)');
+     and (n.nspname, c.relname, a.attname) not in (('quality', 'grader_runs', 'raw_score'), ('public', 'ruleset_versions', 'band_rule_version_id'),
+       ('quality', 'item_scores', 'score'), ('public', 'quality_progress', 'score_hundredths'))
+$q$, 'I-13: score, band, grade and outcome columns exist only in quality.scores, quality_cards, integrity.results and integrity_cards (four named exceptions)');
 -- MT-3 stricter scan (spec 3.5): responses, invitations, sessions, media_objects, reports (and session_items) carry no such column, by the loose LIKE patterns.
 select is_empty($q$
   select c.relname || '.' || a.attname
@@ -195,8 +197,8 @@ select is((select array_agg(k.conrelid::regclass::text || '->' || k.confrelid::r
             from pg_catalog.pg_constraint as k
            where k.contype = 'f' and k.conrelid::regclass::text !~ '^(quality|integrity)\.'
              and (k.confrelid::regclass::text ~ '^(quality|integrity)\.')),
-  array['integrity_cards->integrity.results', 'quality_cards->quality.scores', 'ruleset_versions->integrity.band_rule_versions'],
-  'I-1: public tables reference an internal schema only through quality_cards (quality.scores), integrity_cards (integrity.results) and ruleset_versions (band_rule_versions); reports and the rest reach none');
+  array['integrity_cards->integrity.results', 'quality_cards->quality.scores', 'ruleset_versions->integrity.band_rule_versions', 'speaking_cards->quality.speaking_levels'],
+  'I-1: public tables reference an internal schema only through quality_cards (quality.scores), integrity_cards (integrity.results), ruleset_versions (band_rule_versions) and M5''s speaking_cards (quality.speaking_levels); reports and the rest reach none');
 select is_empty($q$
   select pol.polrelid::regclass::text || '.' || pol.polname
     from pg_catalog.pg_policy as pol
@@ -382,8 +384,8 @@ select is((select count(*)::int from pg_catalog.pg_indexes where indexdef in (
   'CREATE UNIQUE INDEX flags_org_id_session_id_rule_id_key ON integrity.flags USING btree (org_id, session_id, rule_id)')), 4,
   'I-11: natural unique keys exist on signals (gseq), quality scores (scoring version), integrity results (ruleset) and flags (rule)');
 select is((select count(*)::int from pg_catalog.pg_index as i where i.indrelid = 'quality.grader_runs'::regclass and i.indisunique and i.indnullsnotdistinct
-            and pg_get_indexdef(i.indexrelid) ~ '\(org_id, session_item_id, rubric_version_id, model_id, pass_no\)'), 1,
-  'I-11: quality.grader_runs is unique per item, rubric, model and pass with NULLS NOT DISTINCT (a null rubric cannot duplicate)');
+            and pg_get_indexdef(i.indexrelid) ~ '\(org_id, session_item_id, scoring_version, pass_no\)'), 1,
+  'I-11: quality.grader_runs is unique per item, scoring version and pass with NULLS NOT DISTINCT (an old run, without a version, cannot duplicate; M5 A5-14)');
 
 -- ===== I-12 (rule 5, tenancy): every D1 table is org-scoped, RLS-protected, and carries the scoping columns =====
 select is_empty($q$

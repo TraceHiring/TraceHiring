@@ -35,6 +35,8 @@ describe('@trace/db-types', () => {
       | 'responses'
       | 'media_objects'
       | 'quality_cards'
+      | 'quality_progress'
+      | 'speaking_cards'
       | 'integrity_cards'
       | 'integrity_timeline_entries'
       | 'reports'

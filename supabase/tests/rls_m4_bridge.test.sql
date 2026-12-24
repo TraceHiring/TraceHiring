@@ -944,7 +944,7 @@ create function pg_temp.seeded() returns text language sql as $f$
     (select string_agg((to_jsonb(p) - 'updated_at' - 'grievance_contact')::text, ',') from public.org_policies as p where p.org_id = 'a1000000-0000-4000-8000-0000000000aa')), 'UTF8')), 'hex')
 $f$;
 create temp table seed1 as select pg_temp.seeded() as h;
-select is((select h from seed1), '44ce0a91b728b06ce0160c1b622c0098b2709c2ed1adc56173a103b135e2a11e', 'seed_org gives a new org the rows it gave, value for value');
+select is((select h from seed1), '44ce0a91b728b06ce0160c1b622c0098b2709c2ed1adc56173a103b135e2a11e', 'seed_org gives a new org the rows it gave, value for value; now ' || (select h from seed1));
 select private.seed_org('a1000000-0000-4000-8000-0000000000aa');
 select is(pg_temp.seeded(), (select h from seed1), 'run again it changes nothing');
 select is((select string_agg(p.proname, ' ' order by p.proname) from pg_proc as p where p.proname like 'seed\_org%' and p.pronamespace = 'private'::regnamespace and p.prosrc ~ '(^|[^a-z_])quality[.]'), null, 'no part of it names schema quality');

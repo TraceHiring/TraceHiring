@@ -195,6 +195,41 @@ create trigger test_version_graders_guard before insert or update or delete on q
   for each row execute function private.test_version_graders_guard();
 alter table quality.test_version_graders enable always trigger test_version_graders_guard;
 
+-- The config that grades a test version of the job's org: the bound one, or the active one that the first grade binds. No row: a version
+-- of another org, or no config at all. `usable` says what the guard of grader_runs will say, so that nothing is sent in vain.
+create function private.scoring_config(p_test_version uuid)
+returns table (
+  id uuid, bound boolean, usable boolean, kind text, first_model_id text, first_effort text, escalation_model_id text,
+  escalation_effort text, prompt_version text, adapter_version text, first_input_paise int, first_output_paise int,
+  escalation_input_paise int, escalation_output_paise int
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select c.id, g.grader_config_id is not null, not private.real_candidates() or private.config_passed(c.id), c.kind,
+    c.first_model_id, c.first_effort, c.escalation_model_id, c.escalation_effort, c.prompt_version, c.adapter_version,
+    c.first_input_paise, c.first_output_paise, c.escalation_input_paise, c.escalation_output_paise
+  from public.test_versions as v
+  left join quality.test_version_graders as g on g.org_id = v.org_id and g.test_version_id = v.id
+  join quality.grader_configs as c on c.id = coalesce(g.grader_config_id, (select a.id from quality.grader_configs as a where a.active))
+  where v.org_id = private.job_org_id() and v.id = p_test_version
+$$;
+revoke execute on function private.scoring_config(uuid) from public, anon, authenticated, service_role;
+
+-- The thresholds of the speaking level, while it is switched on. No row: no level is worked out.
+create function private.speaking_config()
+returns table (version text, thresholds jsonb, validated boolean)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select c.version, c.thresholds, c.validated_at is not null from quality.speaking_configs as c where c.enabled
+$$;
+revoke execute on function private.speaking_config() from public, anon, authenticated, service_role;
+
 -- Whether a published version uses a rubric that its own org wrote (A5-35). Written by the publish guard of M5-b, never by a
 -- client: `authenticated` has UPDATE on test_versions by column name.
 alter table public.test_versions add column has_org_rubric boolean null;
@@ -535,9 +570,7 @@ begin
   if tg_op <> 'INSERT' then
     raise exception 'TRACE_GUARD: a quality score is immutable' using errcode = '42501';
   end if;
-  select s.test_version_id, v.quality_cutoff, s.state,
-      coalesce(v.scoring_version, case v.package_version when 1 then 'd1-scoring-v1' else 'm1-scoring-v1' end)
-    into v_tv, v_cutoff, v_state, v_scoring
+  select s.test_version_id, v.quality_cutoff, s.state, v.scoring_version into v_tv, v_cutoff, v_state, v_scoring
   from public.sessions as s
   join public.test_versions as v on v.org_id = s.org_id and v.id = s.test_version_id
   where s.org_id = new.org_id and s.id = new.session_id;
@@ -557,11 +590,19 @@ begin
   if new.quality_cutoff is distinct from v_cutoff then
     raise exception 'TRACE_GUARD: the cutoff is not the pinned test version cutoff' using errcode = '42501';
   end if;
-  -- M5: one session, one score, by the rules its test was published with.
-  if new.scoring_version is distinct from v_scoring then
+  -- M5: one session, one score, by the rules its test was published with. A test without a version has one of the two old ones, by
+  -- its package; the job knows which. A missing value is for the column's own NOT NULL to refuse.
+  if new.scoring_version <> coalesce(v_scoring, new.scoring_version)
+    or (v_scoring is null and new.scoring_version not in ('d1-scoring-v1', 'm1-scoring-v1')) then
     raise exception 'TRACE_GUARD: the score is of another scoring version than the test' using errcode = '42501';
   end if;
-  if (v_scoring in ('d1-scoring-v1', 'm1-scoring-v1')) is distinct from (new.partial is null) then
+  if exists (
+    select 1 from quality.scores as q
+    where q.org_id = new.org_id and q.session_id = new.session_id and q.scoring_version <> new.scoring_version
+  ) then
+    raise exception 'TRACE_GUARD: the session has a score of another scoring version' using errcode = '42501';
+  end if;
+  if coalesce(v_scoring in ('d1-scoring-v1', 'm1-scoring-v1'), true) is distinct from (new.partial is null) then
     raise exception 'TRACE_GUARD: a score says whether it is partial from m5-scoring-v1 on' using errcode = '42501';
   end if;
   if num_nonnulls(new.partial, new.items_assessed, new.items_planned) not in (0, 3) or new.items_assessed = 0 then
@@ -1235,13 +1276,8 @@ grant select (id, org_id, session_id, session_item_id, kind, r2_key, sha256, byt
 create policy media_objects_select_quality_worker on public.media_objects for select to trace_quality_worker
   using (kind = 'voice_answer_audio' and org_id = (select private.job_org_id()));
 
-grant select on quality.grader_configs, quality.calibration_runs, quality.speaking_configs to trace_quality_worker;
-create policy grader_configs_select_quality_worker on quality.grader_configs for select to trace_quality_worker
-  using (org_id = (select private.library_org_id()));
-create policy calibration_runs_select_quality_worker on quality.calibration_runs for select to trace_quality_worker
-  using (org_id = (select private.library_org_id()));
-create policy speaking_configs_select_quality_worker on quality.speaking_configs for select to trace_quality_worker
-  using (org_id = (select private.library_org_id()));
+-- Nothing on the three config tables: their rows are the library's, and a policy that does not ask who is calling would open them to
+-- every org's job (MT-11). The worker reads what it needs through scoring_config and speaking_config.
 
 grant select on quality.test_version_graders, quality.item_scores, quality.item_holds, quality.job_state, quality.transcripts,
   quality.vendor_jobs, quality.speaking_levels, public.quality_progress, public.speaking_cards to trace_quality_worker;
@@ -1290,7 +1326,7 @@ create policy speaking_cards_select_staff on public.speaking_cards for select to
 create policy speaking_cards_select_reviewer on public.speaking_cards for select to authenticated
   using (test_id = any ((select private.my_assigned_test_ids('{reviewer}'))::uuid[]));
 
-grant execute on function private.library_org_id(), private.notice_covers(uuid, uuid, text),
+grant execute on function private.scoring_config(uuid), private.speaking_config(), private.notice_covers(uuid, uuid, text),
   private.sweep_pending_scoring_m5(int, text[]), private.sweep_vendor_jobs(int) to trace_quality_worker;
 
 do $$

@@ -1041,7 +1041,7 @@ select pg_temp.w('trace_worker', pg_temp.id('B'));
 select matches(pg_temp.try((select q from miq)), '^42501', 'I: not the org B mirror (cross-org)');
 select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
 select matches(pg_temp.try((select q from miq)), '^42501 permission denied', 'I: not the quality worker');
-select matches(pg_temp.try('select id from public.media_objects'), '^42501 permission denied', 'S: which reads none either');
+select is(pg_temp.try('select id from public.media_objects where kind <> ''voice_answer_audio'''), 'OK 0', 'S: which reads recordings since M5, and no picture');
 select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
 select matches(pg_temp.try((select q from miq)), '^42501 permission denied', 'I: not the integrity worker');
 select matches(pg_temp.try('select id from public.media_objects'), '^42501 permission denied', 'S: which reads none either');

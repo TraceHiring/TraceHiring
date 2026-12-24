@@ -962,7 +962,7 @@ end
 $f$;
 select matches(pg_temp.calls(r, f), case when r = owner_role then '^OK' else '^42501 permission denied' end, format('%s calls %s: %s', r, f, case when r = owner_role then 'yes' else 'no' end)) from fns, unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r order by f, r;
 select is((select prosecdef::text || provolatile::text || array_to_string(proconfig, ',') || pg_get_function_result(oid) from pg_proc where oid = format('private.%s(integer)', f)::regprocedure), 'truessearch_path=""TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', f || ': DEFINER, STABLE, pinned path, the result as before') from fns order by f;
-select is((select string_agg(p.proname, ' ') from pg_proc as p where p.proname ~ '^sweep_' and p.pronamespace = 'private'::regnamespace and p.prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]'), null, 'no sweep function names either schema yet, so none reaches both');
+select is((select string_agg(p.proname, ' ') from pg_proc as p where p.proname ~ '^sweep_' and p.pronamespace = 'private'::regnamespace and p.prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]' and (p.proname not in ('sweep_pending_scoring_m5', 'sweep_vendor_jobs') or p.prosrc ~ '(^|[^a-z_])integrity[.][a-z_]')), null, 'no sweep function names either schema but the two of M5, which name quality only: none reaches both');
 -- Marks: each side its own stages; trace_worker marks what it marked.
 create function pg_temp.marks_as(p_role text, p_stage text) returns text language plpgsql as $f$
 declare v text;
