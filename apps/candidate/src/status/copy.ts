@@ -11,7 +11,7 @@ export const statusCopy = defineCopy({
   },
   'receipt.body': {
     en: 'Thank you. Your answers have been received.',
-    hi: 'धन्यवाद। आपके उत्तर मिल गए हैं।',
+    hi: 'Thank you. Your answers have been received.',
     review: 'pending',
   },
   'receipt.saved': {
