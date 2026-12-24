@@ -973,7 +973,7 @@ function Flow({
         return linkToken === null ? (
           <UnavailableStep why="no_link" onStatus={null} />
         ) : (
-          <PartOf part={parts.StatusPage} says="closed">
+          <PartOf part={parts.StatusPage} says="closed" beside={<UploadLine upload={upload} />}>
             {({ default: StatusPage }) => (
               <StatusPage
                 key={step.visit}

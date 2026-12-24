@@ -82,6 +82,8 @@ interface PartOfProps<Code> extends Pick<NotOpenedProps, 'says' | 'onClose'> {
   part: Part<Code>;
   /** The part, once its code is there. */
   children(code: Code): ReactNode;
+  /** What this step has to say also while the part is not there: it is shown under the words about it (M3B-REV-2). */
+  beside?: ReactNode;
   /** An error inside it has taken it away: what it left open has to end. */
   onBroken?(): void;
   /** What "Try again" does after such an error. Absent: the part is shown anew. */
@@ -89,7 +91,7 @@ interface PartOfProps<Code> extends Pick<NotOpenedProps, 'says' | 'onClose'> {
 }
 
 export function PartOf<Code>(props: PartOfProps<Code>) {
-  const { part, children, says, onClose, onBroken = NOTHING, onAgain } = props;
+  const { part, children, says, onClose, beside, onBroken = NOTHING, onAgain } = props;
   const code = useSyncExternalStore(part.subscribe, part.code, part.code);
   const failed = useSyncExternalStore(part.subscribe, part.failed, part.failed);
   const load = async () => {
@@ -103,10 +105,15 @@ export function PartOf<Code>(props: PartOfProps<Code>) {
     part.load().catch(NOTHING);
   }, [part]);
   if (code === null)
-    return failed ? (
-      <NotOpened key={part.name} says={says} onAgain={load} onClose={onClose} />
-    ) : (
-      <Loading />
+    return (
+      <>
+        {failed ? (
+          <NotOpened key={part.name} says={says} onAgain={load} onClose={onClose} />
+        ) : (
+          <Loading />
+        )}
+        {beside}
+      </>
     );
   return (
     <Boundary
@@ -116,14 +123,17 @@ export function PartOf<Code>(props: PartOfProps<Code>) {
         onBroken();
       }}
       broken={(again) => (
-        <NotOpened
-          says={says === 'test' ? 'testBroke' : says} // nothing tries by itself after an error
-          onAgain={async () => {
-            part.mended();
-            (onAgain ?? again)();
-          }}
-          onClose={onClose}
-        />
+        <>
+          <NotOpened
+            says={says === 'test' ? 'testBroke' : says} // nothing tries by itself after an error
+            onAgain={async () => {
+              part.mended();
+              (onAgain ?? again)();
+            }}
+            onClose={onClose}
+          />
+          {beside}
+        </>
       )}
     >
       {children(code)}

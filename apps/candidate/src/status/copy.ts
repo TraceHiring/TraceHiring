@@ -215,6 +215,12 @@ export const statusCopy = defineCopy({
     hi: 'क्या रखा गया है, इसकी सूची टेस्ट ख़त्म होने के कुछ देर बाद यहाँ दिखाई जाती है।',
     review: 'pending',
   },
+  /** On hold the test has not ended (CONF-2). */
+  'status.stored.onHold': {
+    en: 'What is stored is listed here as soon as everything that is still on its way has arrived.',
+    hi: 'जो कुछ अभी भेजा जा रहा है, उसके पहुँचते ही यहाँ सूची दिखाई जाएगी कि क्या रखा गया है।',
+    review: 'pending',
+  },
   'status.voice.no': {
     en: 'No spoken answer',
     hi: 'बोला हुआ कोई उत्तर नहीं',

@@ -82,6 +82,10 @@ describe('SessionDO.withdrawal (W2-6)', () => {
       await h.core.alarm();
       return { page, h, chunks };
     };
+    // A test that runs is not on hold, whatever is recorded in it.
+    const running = await voicePage();
+    await running.start(Q1);
+    expect(await asked(running.h)).toEqual({ ...onHold, test: 'running' });
     // Nothing was recorded: there is nothing to wait for.
     const none = await held(false);
     expect(await asked(none.h)).toEqual(onHold);

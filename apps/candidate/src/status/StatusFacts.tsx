@@ -82,7 +82,7 @@ export function StatusFacts({ status }: { status: PortalStatusRes }) {
       </Fact>
       <Fact name={t('status.fact.stored')}>
         {media === null ? (
-          t('status.stored.later')
+          t(status.progress === 'on_hold' ? 'status.stored.onHold' : 'status.stored.later')
         ) : (
           <ul className={ui.list}>
             <li>{t(media.startPhoto ? 'status.photo.yes' : 'status.photo.no')}</li>

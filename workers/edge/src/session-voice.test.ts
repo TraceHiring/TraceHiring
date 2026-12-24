@@ -729,6 +729,27 @@ describe('a start that a short outage held up (M3B-REV-1, B-19, E3)', () => {
     expect(stored(h, Q1).allowedMs).toBe(74 * S);
   });
 
+  it('a silence is one from 15 s on, and what was made in it is dated', async () => {
+    const { h, page, from } = await near(false, 200);
+    h.clock.ms = from + 20 * S;
+    await page.must(vStart(page.next(), Q1, { t: from + S }), heartbeat(page.next(), h.clock.ms));
+    expect(stored(h, Q1).startedAt).toBe(from + S);
+  });
+
+  it('after a minute in contact the next silence is one of its own', async () => {
+    const { h, page, from } = await near(false, 300);
+    h.clock.ms = from + 20 * S;
+    await page.serve(Q1);
+    for (let k = 0; k < 7; k += 1) {
+      h.clock.ms += 10 * S;
+      await page.serve(Q1);
+    }
+    const second = h.clock.ms;
+    h.clock.ms += 20 * S;
+    await page.must(vStart(page.next(), Q1, { t: from + S }), heartbeat(page.next(), h.clock.ms));
+    expect(stored(h, Q1).startedAt).toBe(second);
+  });
+
   it('one contact in the middle does not end an outage; two outages are two', async () => {
     const { h, page, from } = await near(false, 300);
     const [first, second] = [

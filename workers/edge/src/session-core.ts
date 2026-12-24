@@ -426,7 +426,7 @@ export interface SessionWithdrawal {
   test: 'none' | 'running' | 'on_hold' | 'over';
   /**
    * On hold: a recording that began is not all here, or the message that tells of it has not left (CONF-2). What api lists as stored
-   * until then is too little.
+   * until then is too little. The queue and the job that writes the rows come after it: for those moments the list may still lack one.
    */
   mayGrow?: true;
 }

@@ -425,6 +425,19 @@ describe('the facts', () => {
     expect(plain(c)).toContain('बोला हुआ उत्तर 1, दोबारा रिकॉर्ड किया हुआ: 1 मिनट 30 सेकंड, पूरा');
   });
 
+  it.each(['en', 'hi'] as const)(
+    'no list yet: on hold nothing is said of an end, in %s',
+    async (language) => {
+      const c = await facts({ progress: 'on_hold', submittedAt: null, media: null }, language);
+      expect(c.textContent).toContain(said('status.stored.onHold', language));
+      expect(c.textContent).not.toContain(said('status.stored.later', language));
+      if (language === 'hi') expect(englishIn(c, TITLE)).toEqual([]);
+      await screen?.unmount();
+      const other = await facts({ progress: 'submitted', media: null }, language);
+      expect(other.textContent).toContain(said('status.stored.later', language));
+    },
+  );
+
   it('the consent keeps the language it was given in (E22)', async () => {
     const c = await facts({ consentLanguage: 'hi' });
     const own = c.querySelector('[lang="hi"]');

@@ -30,6 +30,7 @@ import {
 import { linkHashOf } from './boot';
 import { commonCopy } from './i18n/common';
 import { dropConsent } from './media/consent';
+import { createParts } from './parts';
 import { SESSION_DEPS } from './session-deps';
 import { saveSession } from './session-store';
 import { statusCopy } from './status/copy';
@@ -102,52 +103,86 @@ const SCREENS = {
   },
 };
 
+/** The app on that screen, with the piece on its way until `arrives`. */
+const openOn = async (where: keyof typeof SCREENS, deps = SESSION_DEPS) => {
+  const { title, view } = SCREENS[where];
+  await leavePiece();
+  saveSession({
+    ...{ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: viewV3At(Date.now()) },
+    linkHash: await linkHashOf(LINK_TOKEN),
+  });
+  let arrives: (res: Response) => void = () => undefined;
+  const net = mockFetch({
+    'POST /v1/session/attach': () => json(200, { view: view(), bufferKey: BUFFER_KEY }),
+    'PUT /v1/session/voice/2/1/0': () =>
+      new Promise<Response>((resolve) => {
+        arrives = resolve;
+      }),
+  });
+  app = await mount(
+    <App
+      boot={{
+        ...{ linkToken: LINK_TOKEN, badLink: false, stored: null },
+        origin: 'https://edge.example.test',
+      }}
+      deps={deps}
+    />,
+  );
+  const c = app.container;
+  const main = () => c.querySelector('main')?.textContent ?? '';
+  /** The line, how many parts are there, and whether the browser asks. */
+  const says = () => [main().includes(SENDING), main().includes(PROGRESS), asksToStay()];
+  await waitFor(() => h1Text(c) === title, title, 10_000);
+  await waitFor(() => net.paths().includes('PUT /v1/session/voice/2/1/0'), 'the piece', 5_000);
+  await waitFor(() => says()[0], 'the line');
+  return { c, main, says, title, arrive: () => arrives(json(200, { chunk: 0, received: true })) };
+};
+const YES = [true, true, true];
+const NO = [false, false, false];
+
 it.each(['hold', 'receipt'] as const)(
   '%s, and the status page behind it: the page says that it must stay open, and asks, until all is there',
   async (where) => {
-    const { title, view } = SCREENS[where];
-    await leavePiece();
-    saveSession({
-      ...{ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: viewV3At(Date.now()) },
-      linkHash: await linkHashOf(LINK_TOKEN),
-    });
-    let arrives: (res: Response) => void = () => undefined;
-    const net = mockFetch({
-      'POST /v1/session/attach': () => json(200, { view: view(), bufferKey: BUFFER_KEY }),
-      'PUT /v1/session/voice/2/1/0': () =>
-        new Promise<Response>((resolve) => {
-          arrives = resolve;
-        }),
-    });
-    app = await mount(
-      <App
-        boot={{
-          ...{ linkToken: LINK_TOKEN, badLink: false, stored: null },
-          origin: 'https://edge.example.test',
-        }}
-        deps={SESSION_DEPS}
-      />,
-    );
-    const c = app.container;
-    const main = () => c.querySelector('main')?.textContent ?? '';
-    const says = () => ({ line: main().includes(SENDING), parts: main().includes(PROGRESS) });
-    const YES = { line: true, parts: true };
-    await waitFor(() => h1Text(c) === title, title, 10_000);
-    await waitFor(() => net.paths().includes('PUT /v1/session/voice/2/1/0'), 'the piece', 5_000);
-    await waitFor(() => says().line, 'the line');
-    expect([says(), asksToStay()]).toEqual([YES, true]);
-
+    const { c, main, says, title, arrive } = await openOn(where);
+    expect(says()).toEqual(YES);
     await click(await waitForButton(c, statusCopy['status.entry'].en));
     await waitFor(() => h1Text(c) === statusCopy['status.title'].en, 'the status page');
-    expect([says(), asksToStay()]).toEqual([YES, true]);
-
+    expect(says()).toEqual(YES);
     await click(await waitForButton(c, commonCopy['common.back'].en));
     await waitFor(() => h1Text(c) === title, title);
-    expect([says(), asksToStay()]).toEqual([YES, true]);
-
-    arrives(json(200, { chunk: 0, received: true }));
+    expect(says()).toEqual(YES);
+    arrive();
     await waitFor(() => main().includes(statusCopy['status.upload.done'].en), 'the end');
-    expect([says(), asksToStay()]).toEqual([{ line: false, parts: false }, false]);
+    expect(says()).toEqual(NO);
   },
   30_000,
 );
+
+it('also while the code of the status page is on its way, when it does not come, and when it breaks', async () => {
+  let answer: { resolve(code: unknown): void; reject(why: Error): void } | null = null;
+  const parts = createParts({
+    StatusPage: () =>
+      new Promise<never>((resolve, reject) => {
+        answer = { resolve: resolve as (code: unknown) => void, reject };
+      }),
+  });
+  const { c, main, says } = await openOn('receipt', { ...SESSION_DEPS, parts });
+  await click(await waitForButton(c, statusCopy['status.entry'].en));
+  await waitFor(() => main().includes(commonCopy['common.loading'].en), 'loading');
+  expect(says()).toEqual(YES);
+  const again = async () => {
+    await waitFor(() => main().includes(commonCopy['common.part.closed'].en), 'the problem');
+    expect(says()).toEqual(YES);
+  };
+  const now = () => answer as NonNullable<typeof answer>;
+  now().reject(new Error('no line'));
+  await again();
+  await click(await waitForButton(c, commonCopy['common.retry'].en));
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  now().resolve({
+    default: () => {
+      throw new Error('broken');
+    },
+  });
+  await again();
+}, 30_000);
