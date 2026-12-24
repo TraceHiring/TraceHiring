@@ -35,8 +35,6 @@ describe('@trace/db-types', () => {
       | 'responses'
       | 'media_objects'
       | 'quality_cards'
-      | 'quality_progress'
-      | 'speaking_cards'
       | 'integrity_cards'
       | 'integrity_timeline_entries'
       | 'reports'
@@ -117,6 +115,9 @@ describe('@trace/db-types', () => {
       | 'nudges'
       // M4 bridge (specs/m4-capture-integrity.md §5.2)
       | 'session_facts'
+      // M5 migration M5-a (specs/m5-scoring.md §5.2)
+      | 'quality_progress'
+      | 'speaking_cards'
     >();
     expectTypeOf<keyof Database['public']['Views']>().toEqualTypeOf<
       // M1-m (R5-64 d): per-pool counts.
