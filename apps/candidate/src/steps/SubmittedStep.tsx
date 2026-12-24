@@ -2,12 +2,12 @@
 // saved, and what of the spoken answers still has to leave this device. Never a score or a band.
 import type { Receipt } from '@trace/shared/contracts/candidate';
 import { useCopy, useLanguage } from '../i18n/language';
-import { useLeaveWarning } from '../leave-guard';
 import { istClock, istDate } from '../schedule/time';
 import { statusCopy } from '../status/copy';
-import { Status, StepHeading, ui } from '../ui';
+import { StepHeading, ui } from '../ui';
 import type { VoiceUpload } from '../voice/types';
 import { StatusButton } from './StatusButton';
+import { UploadLine } from './UploadLine';
 
 interface Props {
   receipt: Receipt;
@@ -21,7 +21,6 @@ interface Props {
 export function SubmittedStep({ receipt, unsaved = false, upload, onStatus }: Props) {
   const t = useCopy(statusCopy);
   const { language } = useLanguage();
-  useLeaveWarning(upload.kind === 'sending');
   const at = receipt.submittedAt;
   return (
     <section>
@@ -37,12 +36,7 @@ export function SubmittedStep({ receipt, unsaved = false, upload, onStatus }: Pr
           {`TR-${receipt.receiptRef}`}
         </dd>
       </dl>
-      <Status message={upload.kind === 'none' ? '' : t(`status.upload.${upload.kind}`)} />
-      {upload.kind === 'sending' ? (
-        <p className={ui.muted}>
-          {t('status.upload.progress', { sent: upload.sent, total: upload.total })}
-        </p>
-      ) : null}
+      <UploadLine upload={upload} />
       <p className={ui.muted}>{t('receipt.keep')}</p>
       <p className={ui.text}>{t('receipt.sameLink')}</p>
       {onStatus === null ? null : <StatusButton onStatus={onStatus} />}

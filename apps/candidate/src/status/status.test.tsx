@@ -57,6 +57,7 @@ const open = async (over: Partial<StatusPageProps> = {}, language: Language = 'e
       onSupport={onSupport}
       onFacts={onFacts}
       unconfirmed={0}
+      upload={null}
       {...over}
     />,
     language,
@@ -123,6 +124,34 @@ describe('the login of the status page', () => {
     expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain(PORTAL_TOKEN);
     expect(location.href).not.toContain(PORTAL_TOKEN);
     expect(onSupport).toHaveBeenCalledWith(SUPPORT);
+  });
+
+  it('says on every screen of it, right under the heading, what is still on its way (M3B-REV-2)', async () => {
+    const upload = <p data-testid="upload">on its way</p>;
+    const under = (c: Element) => c.querySelector('h1')?.nextElementSibling?.textContent;
+    let answers: (res: Awaited<ReturnType<Api['portalStatus']>>) => void = () => undefined;
+    portalStatus.mockReturnValue(
+      new Promise((resolve) => {
+        answers = resolve;
+      }),
+    );
+    const c = await open({ upload });
+    expect(under(c)).toBe('on its way');
+    await send(c);
+    expect(under(c)).toBe('on its way');
+    await enter(c);
+    expect(c.textContent).toContain(commonCopy['common.loading'].en);
+    expect(under(c)).toBe('on its way');
+    answers({ ok: true, value: statusRes() });
+    await settle();
+    expect(c.querySelector('dl')).not.toBeNull();
+    expect(under(c)).toBe('on its way');
+    await screen?.unmount();
+    otpRequest.mockResolvedValue(no('step_required', 403));
+    const none = await open({ upload });
+    await send(none);
+    expect(none.textContent).toContain(said('status.nothing'));
+    expect(under(none)).toBe('on its way');
   });
 
   it.each(['en', 'hi'] as const)('says in %s what the code is for', async (language) => {

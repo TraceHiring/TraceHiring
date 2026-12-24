@@ -113,8 +113,22 @@ describe('the receipt', () => {
 });
 
 describe.each(['en', 'hi'] as const)('the other last screens in %s', (language) => {
+  it('on hold, while a spoken answer is on its way: says so', async () => {
+    const upload = { kind: 'sending', sent: 1, total: 3 } as const;
+    screen = await show(<SuspendedStep upload={upload} onStatus={null} />, language);
+    const c = screen.container;
+    expect(c.querySelector('[role="status"]')?.textContent).toBe(
+      statusCopy['status.upload.sending'][language],
+    );
+    if (language === 'hi') expect(englishIn(c)).toEqual([]);
+  });
+
   it.each([
-    ['on hold', <SuspendedStep key="a" unsaved onStatus={() => undefined} />, 'hold.body'],
+    [
+      'on hold',
+      <SuspendedStep key="a" unsaved upload={{ kind: 'none' }} onStatus={() => undefined} />,
+      'hold.body',
+    ],
     [
       'withdrawn',
       <WithdrawnStep key="b" pending={false} onStatus={() => undefined} />,

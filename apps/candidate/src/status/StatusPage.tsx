@@ -7,7 +7,7 @@ import type {
   SupportContact,
   WithdrawRes,
 } from '@trace/shared/contracts/candidate';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import type { ApiFailure, ApiResult, TraceApi } from '../api';
 import { helpCopy } from '../help/copy';
 import { commonCopy } from '../i18n/common';
@@ -52,6 +52,8 @@ export interface StatusPageProps {
   unconfirmed: number;
   /** Opens the app's withdrawal dialog; `withdraw` asks for it as soon as the login allows it. */
   onWithdraw(): void;
+  /** What of the spoken answers still has to leave this device: under the heading, whatever the page shows (M3B-REV-2). */
+  upload: ReactNode;
   /** The employer's contact from the status answer, for the help panel. */
   onSupport(support: SupportContact): void;
 }
@@ -74,7 +76,7 @@ const canWithdraw = ({ withdrawal, progress }: PortalStatusRes): boolean =>
   withdrawal === null && progress !== 'withdrawn';
 
 export default function StatusPage(props: StatusPageProps) {
-  const { api, linkToken, withdraw, onBack, unconfirmed } = props;
+  const { api, linkToken, withdraw, onBack, unconfirmed, upload } = props;
   const t = useCopy(statusCopy);
   const common = useCopy(commonCopy);
   const help = useCopy(helpCopy);
@@ -199,6 +201,7 @@ export default function StatusPage(props: StatusPageProps) {
     return (
       <section key="nothing">
         <StepHeading>{t('status.title')}</StepHeading>
+        {upload}
         <p className={ui.text}>{t('status.nothing')}</p>
         {back === null ? null : <div className={ui.actions}>{back}</div>}
       </section>
@@ -207,6 +210,7 @@ export default function StatusPage(props: StatusPageProps) {
     return (
       <section key="facts" ref={page}>
         <StepHeading>{t('status.title')}</StepHeading>
+        {upload}
         <StatusFacts status={status} />
         <div className={ui.actions}>
           {back}
@@ -222,6 +226,7 @@ export default function StatusPage(props: StatusPageProps) {
     return (
       <section key="loading">
         <StepHeading key={tries}>{t('status.title')}</StepHeading>
+        {upload}
         <ErrorSummary message={error} />
         {error === null ? <p className={ui.text}>{common('common.loading')}</p> : null}
         <div className={ui.actions}>
@@ -242,6 +247,7 @@ export default function StatusPage(props: StatusPageProps) {
   return (
     <section key="code">
       <StepHeading>{t('status.title')}</StepHeading>
+      {upload}
       <CodeForm
         sent={sent}
         busy={busy}

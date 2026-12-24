@@ -92,6 +92,7 @@ import { ExtraTimeStep } from './steps/ExtraTimeStep';
 import { RulesStep } from './steps/RulesStep';
 import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
+import { UploadLine } from './steps/UploadLine';
 import { WithdrawnStep } from './steps/WithdrawnStep';
 import type { WithdrawEntry } from './help/HelpPanel';
 import type { KeptStream, TestEnd } from './test/Test';
@@ -956,7 +957,7 @@ function Flow({
           />
         );
       case 'suspended':
-        return <SuspendedStep unsaved={step.unsaved} onStatus={toStatus} />;
+        return <SuspendedStep unsaved={step.unsaved} upload={upload} onStatus={toStatus} />;
       case 'withdrawn':
         return <WithdrawnStep pending={step.pending} onStatus={toStatus} />;
       case 'status': {
@@ -977,6 +978,7 @@ function Flow({
                 onFacts={() => setUnsure(null)}
                 unconfirmed={unsure?.step === step && !dialogOpen ? unsure.times : 0}
                 onWithdraw={openDialog}
+                upload={<UploadLine upload={upload} />}
                 onSupport={(support) => dispatch({ type: 'support', support })}
               />
             )}
