@@ -4,8 +4,8 @@
 // touch this folder. Every missing binding fails closed with a constant error.
 import { resolveVersion } from '@trace/shared';
 import { SessionMirrorMessage, checkMirrorV2 } from '@trace/shared/contracts/candidate';
-import type { IntegrityQueueMessage } from '@trace/shared/contracts/m4';
-import type { ScoringQueueMessage } from '@trace/shared/contracts/m5';
+import { IntegrityQueueMessage } from '@trace/shared/contracts/m4';
+import { ScoringQueueMessage } from '@trace/shared/contracts/m5';
 import type { EvidenceReader } from '@trace/shared/jobs';
 import {
   createLogger,
@@ -20,6 +20,7 @@ import type {
   SideDb,
   SideRegistration,
 } from '@trace/shared/stage-registry';
+import type { z } from 'zod';
 import { registerIntegrity } from '../integrity/register.js';
 import { runStage } from '../mirror/pipeline.js';
 import { registerQuality } from '../quality/register.js';
@@ -85,6 +86,11 @@ const storedMirror =
     }
   };
 
+/** A side that could not be plugged in. The class name is all that reaches the reporter. */
+export class SideRegisterError extends Error {
+  override readonly name = 'SideRegisterError';
+}
+
 export const registryFor = (
   env: Env,
   open: OpenStage = withStageConnection,
@@ -96,32 +102,52 @@ export const registryFor = (
   const log = createLogger({ service: 'jobs', version: release });
   const report = (error: Error): void => reportError(reporter, error, { release });
   const now = () => Date.now();
+  /** A side whose register throws fails alone: its stage, its messages and its sweep are retried, everything else goes on. */
+  const plugged = <M>(
+    side: Side,
+    message: z.ZodType<M>,
+    register: () => SideRegistration<M>,
+  ): SideRegistration<M> => {
+    try {
+      return register();
+    } catch (err) {
+      log.error('side.register_failed', { side }, { err });
+      report(new SideRegisterError(`${side}_register_failed`));
+      const fails = () => Promise.reject(new SideRegisterError(`${side}_register_failed`));
+      const sweep = [{ replay: 'mirror', list: fails }] as const;
+      return { side, message, sweep, concurrency: 1, afterMirror: fails, handle: fails };
+    }
+  };
   const toQuality = sender<ScoringQueueMessage>('quality', env.SCORING_QUEUE);
   const toIntegrity = sender<IntegrityQueueMessage>('integrity', env.INTEGRITY_QUEUE);
   return {
     quality: {
       send: toQuality,
-      registration: registerQuality(env, {
-        ...{ log, report, now, send: toQuality },
-        evidence: answerFiles(evidence),
-        db: sideDb(env, open),
-        transcripts: r2TranscriptStore(env.EVIDENCE),
-        notifyIntegrity: ({ orgId, sessionId, rulesetVersionId }, cause) =>
-          toIntegrity({
-            ...{ v: 1, jobKind: 'integrity_band' },
-            ...{ orgId, sessionId, rulesetVersionId, cause },
-          }),
-      }),
+      registration: plugged('quality', ScoringQueueMessage, () =>
+        registerQuality(env, {
+          ...{ log, report, now, send: toQuality },
+          evidence: answerFiles(evidence),
+          db: sideDb(env, open),
+          transcripts: r2TranscriptStore(env.EVIDENCE),
+          notifyIntegrity: ({ orgId, sessionId, rulesetVersionId }, cause) =>
+            toIntegrity({
+              ...{ v: 1, jobKind: 'integrity_band' },
+              ...{ orgId, sessionId, rulesetVersionId, cause },
+            }),
+        }),
+      ),
     },
     integrity: {
       send: toIntegrity,
-      registration: registerIntegrity({
-        ...{ evidence, log, report, now, send: toIntegrity },
-        db: sideDb(env, open),
-        pictures: r2PictureEraser(env.EVIDENCE),
-        fingerprintKey: env.FINGERPRINT_KEY || null,
-        storedMirror: storedMirror(evidence),
-      }),
+      registration: plugged('integrity', IntegrityQueueMessage, () =>
+        registerIntegrity({
+          ...{ evidence, log, report, now, send: toIntegrity },
+          db: sideDb(env, open),
+          pictures: r2PictureEraser(env.EVIDENCE),
+          fingerprintKey: env.FINGERPRINT_KEY || null,
+          storedMirror: storedMirror(evidence),
+        }),
+      ),
     },
   };
 };

@@ -5,8 +5,35 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BINDING_UNAVAILABLE, createQueueHandlers } from './handlers.js';
 import { notImplementedStages } from './consumer.js';
 import { DEFAULT_SWEEP_LIMIT } from './sweep.js';
-import { ORG_ID, RULESET_ID, SESSION_ID, fakeBatch, fakeMessage } from './test-fixtures.js';
+import type { SqlTx } from '@trace/shared/jobs';
+import type { OpenStage } from './stage-db.js';
+import {
+  ORG_ID,
+  RULESET_ID,
+  SESSION_ID,
+  fakeBatch,
+  fakeMessage,
+  validMessage,
+} from './test-fixtures.js';
 
+const INTEGRITY_BAND = { jobKind: 'integrity_band', cause: 'quality' };
+const throwing = vi.hoisted(() => ({ side: null as string | null }));
+vi.mock('../quality/register.js', async (original) => {
+  const real = await original<typeof import('../quality/register.js')>();
+  const registerQuality: typeof real.registerQuality = (...args) => {
+    if (throwing.side === 'quality') throw new Error('a synthetic mistake');
+    return real.registerQuality(...args);
+  };
+  return { ...real, registerQuality };
+});
+vi.mock('../integrity/register.js', async (original) => {
+  const real = await original<typeof import('../integrity/register.js')>();
+  const registerIntegrity: typeof real.registerIntegrity = (...args) => {
+    if (throwing.side === 'integrity') throw new Error('a synthetic mistake');
+    return real.registerIntegrity(...args);
+  };
+  return { ...real, registerIntegrity };
+});
 const more = vi.hoisted(() => ({ quality: [] as unknown[], integrity: [] as unknown[] }));
 vi.mock('./registry.js', async (original) => {
   const real = await original<typeof import('./registry.js')>();
@@ -28,7 +55,7 @@ vi.mock('./registry.js', async (original) => {
     },
   };
 });
-const { ownSweepsFor, sideConsumerFor } = await import('./wiring.js');
+const { ownSweepsFor, pendingStagesFor, sideConsumerFor, stagesFor } = await import('./wiring.js');
 
 const env = { VERSION: 'dev', TRACE_ENV: 'dev' } as unknown as Env;
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
@@ -76,6 +103,65 @@ describe('ownSweepsFor', () => {
     const tick = { cron: '* * * * *', scheduledTime: 0, noRetry() {} } as ScheduledController;
     await expect(scheduled(tick, bound, ctx)).rejects.toThrow('own_sweep_down');
     expect(ran.sort()).toEqual(['drafts', 'own']);
+  });
+});
+
+// BR-SPEC-5: a register is a milestone's own code. What it throws while it is plugged in stays with its side.
+describe('a register that throws', () => {
+  const names: string[] = [];
+  const reporter = { capture: (e: { name: string }) => void names.push(e.name) };
+  const broken = (side: 'quality' | 'integrity') => {
+    names.length = 0;
+    throwing.side = side;
+  };
+  const quietly = async <T>(run: () => Promise<T>): Promise<T> => {
+    const quiet = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      return await run();
+    } finally {
+      quiet.mockRestore();
+      throwing.side = null;
+    }
+  };
+
+  it.each(['quality', 'integrity'] as const)(
+    '%s: its stage and its messages fail and are retried, the other side goes on, one report',
+    async (side) => {
+      const other = side === 'quality' ? 'integrity' : 'quality';
+      broken(side);
+      await quietly(async () => {
+        const opened: string[] = [];
+        const stages = stagesFor(
+          env,
+          (_env, stage) => {
+            opened.push(stage);
+            return Promise.reject(new TypeError('stop_before_sql'));
+          },
+          reporter,
+        );
+        await expect(stages.mirror(validMessage())).rejects.toThrow('stop_before_sql');
+        await expect(stages[side](validMessage())).rejects.toThrow(`${side}_register_failed`);
+        await expect(stages[other](validMessage())).rejects.toThrow('stop_before_sql');
+        expect(opened).toEqual(['mirror', other]);
+        expect(names).toEqual(['SideRegisterError']);
+
+        const ids = { v: 1, orgId: ORG_ID, sessionId: SESSION_ID, rulesetVersionId: RULESET_ID };
+        const body = { quality: { jobKind: 'scoring_fast' }, integrity: INTEGRITY_BAND }[side];
+        const m = fakeMessage({ ...ids, ...body });
+        await sideConsumerFor(side, reporter)(fakeBatch([m]), env, ctx);
+        expect([m.acked(), m.retried()]).toEqual([0, 1]);
+      });
+    },
+  );
+
+  it('the sweep lists the sessions of the mirror and of the other side', async () => {
+    broken('quality');
+    const row = { org_id: ORG_ID, session_id: SESSION_ID, ruleset_version_id: RULESET_ID };
+    const open: OpenStage = (_env, stage, _org, fn) =>
+      fn({ query: (() => Promise.resolve([{ ...row, stage }])) as SqlTx['query'] });
+    const rows = await quietly(() => pendingStagesFor(9, env, open, reporter));
+    expect(rows.map((r) => r.stage)).toEqual(['integrity_sweep', 'sweep']);
+    expect(names).toEqual(['SideRegisterError', 'SweepListError']);
   });
 });
 
