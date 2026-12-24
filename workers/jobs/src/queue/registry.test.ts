@@ -212,7 +212,41 @@ describe('the bucket', () => {
     await expect(quality.transcripts.get(ids, transcript)).rejects.toThrow(BINDING_UNAVAILABLE);
     await expect(integrity.pictures.delete(ids, picture)).rejects.toThrow(BINDING_UNAVAILABLE);
     await expect(integrity.storedMirror(ids)).rejects.toThrow(BINDING_UNAVAILABLE);
-    await expect(quality.evidence.get(transcript)).rejects.toThrow(BINDING_UNAVAILABLE);
+    const probe = `sessions/${ORG_ID}/${SESSION_ID}/probe.json`;
+    await expect(quality.evidence.get(ids, probe)).rejects.toThrow(BINDING_UNAVAILABLE);
+  });
+
+  // BR-SPEC-2 (rule 1): the scoring side reads the spoken answers and the last question of one session, and nothing else.
+  it('a key of the events never reaches the bucket from the quality side', async () => {
+    const files = bucket();
+    const { evidence } = build({ EVIDENCE: files }).quality;
+    const mine = `sessions/${ORG_ID}/${SESSION_ID}`;
+    const voice = (org: string, session: string, name = `${RULESET_ID}-2-1.webm`) =>
+      `media/${org}/${session}/voice/${name}`;
+    for (const key of [
+      ...['events.ndjson', 'edits.ndjson', 'mirror.json', 'final.json', 'chain.ndjson'].map(
+        (name) => `${mine}/${name}`,
+      ),
+      ...[`${mine}/integrity-input.json`, `${mine}/warmup.json`, `${mine}/x/../probe.json`],
+      `sessions/${ORG_ID}/${RULESET_ID}/probe.json`,
+      `sessions/${RULESET_ID}/${SESSION_ID}/probe.json`,
+      ...[voice(RULESET_ID, SESSION_ID), voice(ORG_ID, RULESET_ID)],
+      ...[voice(ORG_ID, SESSION_ID, 'a.webm'), voice(ORG_ID, SESSION_ID, '../start_photo.jpg')],
+      `media/${ORG_ID}/${SESSION_ID}/start_photo.jpg`,
+    ]) {
+      for (const read of [evidence.get, evidence.head]) {
+        await expect(read(ids, key), key).rejects.toThrow('quality_evidence_key_refused');
+      }
+    }
+    expect(files.calls).toEqual([]);
+    const allowed = [
+      `${mine}/probe.json`,
+      voice(ORG_ID, SESSION_ID),
+      voice(ORG_ID, SESSION_ID, `${RULESET_ID}-12-2.mp4`),
+      voice(ORG_ID, SESSION_ID, `${RULESET_ID}-2-1-follow-up.webm`),
+    ];
+    for (const key of allowed) expect(await evidence.get(ids, key)).toBeNull();
+    expect(files.calls).toEqual(allowed.map((key) => `get ${key}`));
   });
 
   it('storedMirror: the final message of exactly these ids, else null', async () => {

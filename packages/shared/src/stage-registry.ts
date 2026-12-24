@@ -4,7 +4,7 @@
 // Bridge file: after the bridge it changes only by a small commit of the M4 lead, announced to M5.
 import type { z } from 'zod';
 import type { SessionMirrorMessage } from './contracts-candidate.js';
-import type { EvidenceReader, SqlTx } from './jobs.js';
+import type { EvidenceHead, EvidenceObject, EvidenceReader, SqlTx } from './jobs.js';
 import type { Logger } from './log/index.js';
 
 export type Side = 'quality' | 'integrity';
@@ -46,10 +46,18 @@ export interface PictureEraser {
   delete(ids: SessionFiles, key: string): Promise<void>;
 }
 
+/**
+ * What the quality side reads from R2 (rule 1): the recordings of spoken answers and `probe.json`, of one session. Any other key,
+ * the events above all, is refused before the bucket is touched. Another file is a decision of the supervisor, not a change here.
+ */
+export interface AnswerFiles {
+  get(ids: SessionFiles, key: string): Promise<EvidenceObject | null>;
+  head(ids: SessionFiles, key: string): Promise<EvidenceHead | null>;
+}
+
 /** What both sides get for one invocation. */
 interface SideContext<M, S extends string> {
   readonly db: SideDb<S>;
-  readonly evidence: EvidenceReader;
   readonly log: Logger;
   /** Sends to the side's own queue. Never inside an open transaction. */
   send(message: M, options?: SendOptions): Promise<void>;
@@ -57,6 +65,7 @@ interface SideContext<M, S extends string> {
   now(): number;
 }
 export interface QualityContext<M> extends SideContext<M, QualityStage> {
+  readonly evidence: AnswerFiles;
   readonly transcripts: TranscriptStore;
   /**
    * After a quality card or a session fact has been committed. The quality side names no integrity message: this sends
@@ -65,6 +74,7 @@ export interface QualityContext<M> extends SideContext<M, QualityStage> {
   notifyIntegrity(ids: SessionIds, cause: 'quality' | 'fact'): Promise<void>;
 }
 export interface IntegrityContext<M> extends SideContext<M, IntegrityStage> {
+  readonly evidence: EvidenceReader;
   readonly pictures: PictureEraser;
   /** Key of the similarity fingerprints (FINGERPRINT_KEY), or null when it is not set: similarity then fails closed, the band goes on. */
   readonly fingerprintKey: string | null;

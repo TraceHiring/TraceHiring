@@ -3,7 +3,13 @@
 // M4 bridge: two exceptions, each for one side and one kind of file. The quality side stores and reads transcripts, the
 // integrity side deletes a picture that was refused. Both check the key before the bucket is touched.
 import type { EvidenceReader } from '@trace/shared/jobs';
-import type { PictureEraser, SessionFiles, TranscriptStore } from '@trace/shared/stage-registry';
+import type {
+  AnswerFiles,
+  PictureEraser,
+  SessionFiles,
+  TranscriptStore,
+} from '@trace/shared/stage-registry';
+import { VOICE_MIME_EXT } from '@trace/shared/voice-policy';
 import { BINDING_UNAVAILABLE } from './handlers.js';
 
 const unavailable = (): Promise<never> => Promise.reject(new Error(BINDING_UNAVAILABLE));
@@ -32,6 +38,7 @@ export const r2EvidenceReader = (bucket: R2Bucket): EvidenceReader => ({
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** One plain file name: no slash, and no dot at its start. */
 const FILE = '[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}';
+const VOICE_EXT = [...new Set(Object.values(VOICE_MIME_EXT))].join('|');
 const TRANSCRIPT_KEY = new RegExp(`^sessions/(${UUID})/(${UUID})/transcripts/${FILE}$`);
 /** The pictures by name, the start photo and one folder for each kind (M4 spec §4.2). Spoken answers lie beside them. */
 const PICTURE =
@@ -46,6 +53,32 @@ export const PICTURE_KEY_REFUSED = 'integrity_picture_key_refused';
 const isOf = (pattern: RegExp, { orgId, sessionId }: SessionFiles, key: string): boolean => {
   const [, org, session] = pattern.exec(key) ?? [];
   return org !== undefined && org === orgId && session === sessionId;
+};
+
+/** What the quality side may read (rule 1): the last question's file and the recordings, a follow-up's included (A4-4). */
+const ANSWER_FILES: readonly RegExp[] = [
+  new RegExp(`^sessions/(${UUID})/(${UUID})/probe\\.json$`),
+  new RegExp(
+    `^media/(${UUID})/(${UUID})/voice/${UUID}-[1-9][0-9]{0,2}-[12](?:-follow-up)?\\.(?:${VOICE_EXT})$`,
+  ),
+];
+export const EVIDENCE_KEY_REFUSED = 'quality_evidence_key_refused';
+
+/** The evidence reader of the quality side: nothing but the answers of the session it names. */
+export const answerFiles = (evidence: EvidenceReader): AnswerFiles => {
+  const checked = (ids: SessionFiles, key: string): void => {
+    if (!ANSWER_FILES.some((p) => isOf(p, ids, key))) throw new Error(EVIDENCE_KEY_REFUSED);
+  };
+  return {
+    get: async (ids, key) => {
+      checked(ids, key);
+      return evidence.get(key);
+    },
+    head: async (ids, key) => {
+      checked(ids, key);
+      return evidence.head(key);
+    },
+  };
 };
 
 /** Transcripts, the one thing the quality side writes to R2 (M5-16). R2 itself compares the bytes with the hash. */

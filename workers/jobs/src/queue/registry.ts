@@ -19,6 +19,7 @@ import { registerIntegrity } from '../integrity/register.js';
 import { runStage } from '../mirror/pipeline.js';
 import { registerQuality } from '../quality/register.js';
 import {
+  answerFiles,
   r2EvidenceReader,
   r2PictureEraser,
   r2TranscriptStore,
@@ -90,7 +91,8 @@ export const registryFor = (env: Env, open: OpenStage = withStageConnection): Re
     quality: {
       send: toQuality,
       registration: registerQuality(env, {
-        ...{ evidence, log, now, send: toQuality },
+        ...{ log, now, send: toQuality },
+        evidence: answerFiles(evidence),
         db: sideDb(env, open),
         transcripts: r2TranscriptStore(env.EVIDENCE),
         notifyIntegrity: ({ orgId, sessionId, rulesetVersionId }, cause) =>
