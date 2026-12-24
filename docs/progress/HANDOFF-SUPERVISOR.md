@@ -19,10 +19,12 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 ## Chats
 - **M3b BUILD 6** is the M3b lead again since 24 December, about 09:35 IST, and finishes the FIX round (BUILD 7 is full and rests). Its order of work and my rulings are in its chat.
   Both High findings are fixed; `f8064e12` is green (CI 51501927210, 60 browser tests). State of every finding: `docs/progress/m3b-fix-round.md`.
-- **M3b REVIEW**: PASS WITH CONDITIONS on `fba3f648` for the start of M4 and M5 (24 December, about 09:50 IST); both High findings and REV-9 closed. It rests until the final commit is
-  named, then writes confirmation 2. The outage run 51505005136 runs on `fba3f648`; its `e2e-local` is red: `m3b-withdrawal.spec.ts:440` reaches its 8 minutes now and then, cause open.
-- **M4 BUILD 1** started from `fba3f648` (GO sent about 09:55 IST) with the scratch server `m3b_api`; the local stack and the verify slot are M3b's. M3b tells me before it changes a
-  migration, `packages/shared`, `session-core.ts` or `session-voice.ts`; I name the commits that M4 merges forward.
+- **M3b REVIEW**: PASS WITH CONDITIONS on `fba3f648` for the start of M4 and M5; both High findings and REV-9 closed. It rests until the final commit is named, then writes confirmation 2.
+  Outage run 51505005136 on `fba3f648`: both gates passed (20 and 30 minutes). The red `m3b-withdrawal` test in it was a race in the test, proved and fixed (`86392ae0`). New: REV-28 (Medium,
+  a question lost in a short outage is not asked for again), with BUILD 6; REV-29 (Low) accepted with conditions, owner M8.
+- **M4 BUILD 1** built the bridge (`m4/integration` `8ffb3f58`, pull request 23) and is full. **M4 BUILD 1b** takes over: a card waits for the founder's click (24 December, 11:05 IST).
+  Three fresh reviews of `f736c52b..8ffb3f58` run in the supervisor's chat; their findings go to BUILD 1b. M5 merges only the reviewed bridge. The scratch server `m3b_api` is M4's, the local
+  stack and the verify slot are M3b's. M3b's migrations: 20261224140000 to 195959. I name the commits that M4 merges forward.
 - **M5 BUILD 1** is open and waits for "GO M5 BUILD 1" (reviewed M3b commit and M4's bridge commit). PREP, M6 SPEC and M8 SPEC rest.
 - New chats can only be started right after a message of the founder. A command that opens a permission prompt stops a chat until somebody clicks: at night use none.
 
