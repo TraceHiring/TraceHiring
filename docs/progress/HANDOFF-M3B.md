@@ -1,25 +1,29 @@
-# HANDOFF: M3b is ready for REVIEW (2026-12-24)
+# HANDOFF: M3b FIX round (2026-12-24)
 
 Kept current on `m3b/integration` by the M3b lead. The repo wins over this file. Everything named here is on the remote `trace`
 (github.com/TraceHiring/TraceHiring). Coordination: the chat "Trace M8 closed beta supervisor" (session `local_907943da-345d-4623-878b-bf6e5b6e23c5`):
 report there with commit, counts and CI run id; if it does not exist any more, the founder decides.
 
 ## Where we are
-- Milestone **M3b: ready for REVIEW** since 2026-12-24, on `765288dc`; only documents changed after it. BUILD is done.
-- Proof, what is open, the defects found and the register rows: `docs/milestones/M3b-summary.md`. It is the main document. Findings of the test phase: `m3b-build6-review-findings.md`.
-- Full serial verify exit 0 (15,731 unit tests, 6,628 pgTAP assertions); Linux CI 51433080703 green in all five jobs, 60 browser tests passed.
-- Staging runs M3a. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a workflow by hand.
+- Milestone **M3b: FIX round** since 2026-12-24. The review (`docs/reviews/M3b.md` on `m3b/review`) said **BLOCK**: 2 High, 9 Medium, 15 Low.
+- **`docs/progress/m3b-fix-round.md` is the main document of this round:** every finding with its state and commit, and how the open ones can be fixed.
+- Both High findings are fixed and reviewed (two PASS WITH FINDINGS). The REVIEW chat has not confirmed them yet; M4 waits for that.
+- Last green Linux CI: 51494584196 on `d1c848e9` (five jobs, 60 browser tests). The run on `d0846c6b` failed in two browser tests because of the new bar with the times
+  (axe could not work out a contrast under it; a window in full screen cannot be resized). Both are corrected in `f8064e12` (its message is wrong, see `m3b-fix-round.md`), **not proved yet**:
+  read the CI run of the tip first.
+- Last database gate: `pnpm test:rls` on 2026-12-24, 87 files, 6,473 rls and 180 catalog assertions, all races. No full `pnpm verify` in this round yet.
+- Staging runs M3a. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a workflow by hand:
+  the supervisor starts a chaos run on request.
 
 ## Next steps, in this order
-1. **REVIEW** by a fresh chat (`trace-milestone-review`, against the merge-base with `main`). While it runs nobody changes product code here. For it: the section below, the Wave 0
-   commits that no reviewer saw (register row C-63), and `docs/progress/m3b-coverage.md` for what is not measured.
-2. **Coverage list, the rest**, on `m3b/coverage` (tests and note only, so it may go on beside the review): 52 events and conditions of triggers, 665 grants and 8 rights without a
-   case, then `pnpm coverage` on the merged code. The state files of the sweeps are on the founder's PC only; without them the sweeps start again, by the method in the note.
-3. **FIX round**, by the next lead: every Blocking, High and M3b Medium of the review, one commit each, test first. Also: LAST-1 to LAST-4, CONF-1 and CONF-2
-   (`m3b-build6-review-findings.md`); W3-LOW-1 (`m3b-wave3-review-findings.md`); the bar with the time that should stay in view; three hardening commits asked for by the supervisor:
-   A-AUD-22 (three gitleaks rules), A-D1-14 with M1-38 (search the browser artifact for secret values before the upload), M2-48 (drop `private.backfill_session_grant_exp()`;
-   in the same migration the policy `consents_insert_api` and `private.mirror_session`, two leftovers).
-4. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
+1. **CI of the tip.** Fix what is red before anything else.
+2. **The second writer**, branch `m3b/fix-tests`: REV-24, 12, 13 and 8 are merged. Its last three are A-AUD-22 (scanner rules), A-D1-14 with M1-38 (artifact check) and
+   REV-17 (`lock_timeout`). It stood at a permission prompt when this was written. Look at the branch and at its worktree for what is there; do the rest anew.
+3. **The open Lows and REV-11, 19, 26** (`m3b-fix-round.md`). NVDA: "founder's word pending".
+4. **Merge `m3b/coverage`** (`de22dc34`, tests and note only; 20 new assertions still need a fresh reviewer and the full verify) and decide its three leftovers.
+5. **Fresh reviews** of everything after `d1c848e9` (spec, security, database), full serial `pnpm verify`, Linux CI on the exact tip, a chaos run on that commit (ask the
+   supervisor), and the REVIEW chat confirms. No merge into `main`.
+6. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
 ## Which tests have been shown to fail when the rule is broken
 - **In unit tests:** every product fix of the table in summary section 6 was seen red first.
@@ -62,6 +66,10 @@ On the founder's PC the branch is checked out in `.claude/worktrees/strange-enge
 - The fake network of the app's tests (`mockFetch`) answers 404 for a path it does not know, which the uploader reads as a final refusal: count the answers of your route.
 - This PC is short of memory: measure before each heavy step, one test process at a time, `--maxWorkers=1`.
 - Browser runs only through a push here: a manual start of the workflow opened a permission prompt that nobody could answer at night.
+- One pgTAP file against the running local database, rolled back: `begin; create extension if not exists pgtap with schema extensions; set local search_path = "$user",
+  public, extensions;`, then a new migration if there is one, then the file without its first `begin;`, into `docker exec -i supabase_db_trace psql`. Files that count
+  messages or reminders fail there after a race run, because its rows stay until the next reset.
+- `clock.ts` (`useNow`) can hold an old reading on a first render: read `pageNow()` where the first value counts.
 - A real service binding has no `call`, `apply` or `bind`; the fakes of the edge tests refuse them too (`edge.test-helpers.ts`).
 - ADR numbers: 036 and 037 M4, 038 M5, 039 and 042 M6, 040 and 041 M7, 043 the coverage tool. Commit lines at most 100 characters. The repo is public.
 - M3b owns `supabase/**`, `packages/shared/**`, `packages/db-types/**`, the lockfile, `e2e/**`, `scripts/**` until its review has passed.
@@ -71,7 +79,7 @@ On the founder's PC the branch is checked out in `.claude/worktrees/strange-enge
 Resume Trace as the M3b lead, on the branch m3b/integration of github.com/TraceHiring/TraceHiring.
 
 READ FIRST: CLAUDE.md; docs/AUTOPILOT.md on trace/main; docs/progress/HANDOFF-M3B.md on m3b/integration, all of it; docs/milestones/M3b-summary.md;
-docs/progress/m3b-wave3-review-findings.md; specs/m3b-candidate-experience.md sections 1.9, 1.10, 4.6, 14, 15. The repo wins over any handoff.
+docs/progress/m3b-fix-round.md; docs/reviews/M3b.md on m3b/review; specs/m3b-candidate-experience.md sections 1.9, 1.10, 4.6, 14, 15. The repo wins over any handoff.
 
 VERIFY FIRST: the section "To start on any computer" of the handoff: the tip, a clean tree, the CI run of the tip, pnpm verify:fast. Introduce yourself to the supervisor chat
 named in the handoff. The founder said "don't compromise with quality".
