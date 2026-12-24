@@ -933,7 +933,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(134);
+select plan(135);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -1088,6 +1088,7 @@ select pg_temp.op();
 select is(pg_temp.wreq('s2', 'after_end'), 'OK 1', 'fixture: s2 withdraws now');
 select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
 select is(pg_temp.try(pg_temp.finish_card('s2')), '42501 TRACE_GUARD: a withdrawn candidate gets no integrity card', 'M3B-REV-7: the waiting card of a withdrawn candidate is never finished');
+select is(pg_temp.try(replace(pg_temp.finish_card('s2'), 'reviewed', 'not_reviewed_below_cutoff')), '42501 TRACE_GUARD: a withdrawn candidate gets no integrity card', 'M3B-REV-7: nor as one below the cutoff');
 select is(pg_temp.try(pg_temp.finish_card('s1')), 'OK 1', 'control: the other one is');
 select pg_temp.op();
 select is((select string_agg(review_state, ' ' order by review_state) from public.integrity_cards where session_id in (pg_temp.id('s1_sid'), pg_temp.id('s2_sid'))), 'awaiting_quality reviewed', 'M3B-REV-7: and it stays as it was');

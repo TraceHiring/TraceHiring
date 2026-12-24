@@ -992,7 +992,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(137);
+select plan(142);
 -- Org A's policy: 10 percent is automatic. ds: a scheduled-mode drive in workspace A1; w2: the workspace A2 version.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('t2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -1296,6 +1296,25 @@ update private.extra_time_reminder_sends set available_at = now() where sent_at 
 select isnt(pg_temp.rem(), 'none', 'fixture: the next run, with every lease over');
 select matches(pg_temp.asked('k3'), '^t[|]0[|][1-9][0-9]*$', 'M3B-REV-15: what had not left when the drive was cancelled is closed unsent');
 select matches(pg_temp.asked('k4'), '^t[|][1-9][0-9]*[|]0$', 'control: the other one goes on');
+-- m5: its drive was closed; m6: reminded, and its link ends before the mails left.
+select pg_temp.cand('qm' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(5, 6) as n;
+select pg_temp.drive('dm5', 'ta', 'scheduled');
+select pg_temp.slot('sm5', 'dm5', 72, 5);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dm5');
+select pg_temp.dinv('m5', 'dm5', 'sm5', 'qm5'), pg_temp.cready('m6', 'ta');
+select pg_temp.agree('m5');
+select pg_temp.ask('m' || n, 50) from generate_series(5, 6) as n;
+select pg_temp.older('m' || n, interval '25 hours') from generate_series(5, 6) as n;
+update public.drives set status = 'closed' where id = pg_temp.id('dm5');
+select isnt(pg_temp.rem(), 'none', 'fixture: a run with both');
+select is(pg_temp.asked('m5'), 'f|0|0', 'M3B-REV-15: no reminder on a closed drive, where nobody can start any more');
+select matches(pg_temp.asked('m6'), '^t[|][1-9][0-9]*[|]0$', 'control: the one whose link lives is asked for');
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set created_at = now() - interval '2 days', expires_at = now() where id = pg_temp.id('m6');
+alter table public.invitations enable always trigger invitations_guard;
+update private.extra_time_reminder_sends set available_at = now() where sent_at is null and closed_at is null;
+select isnt(pg_temp.rem(), 'none', 'fixture: the next run');
+select matches(pg_temp.asked('m6'), '^t[|]0[|][1-9][0-9]*$', 'M3B-REV-15: what had not left when the link ended is closed unsent');
 
 -- ===== The constraints of extra_time_requests alone (M3B-REV-16) =====
 -- The guard checks first in every case above. Here it is off. x: a row for k1's org that names no invitation of its own, so that a row

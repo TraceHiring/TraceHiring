@@ -17,8 +17,8 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-10 | **Both gates passed on M3b code:** run 51505005136 on `fba3f648`, job `e2e-m3a-chaos`, 20 minutes without a network and 30 without Postgres (59 minutes). The run as a whole is red for the second unstable test below. Once more on the final commit | `fecf405e` |
 | M3B-REV-11 | Done: NVDA (M8, founder 2026-12-24) and the others of the review's row, summary section 5 | this commit |
 | M3B-REV-12, 13, 24 | Fixed by a writer, merged; not reviewed | `c47e9c3f`, `3893e165`, `b15c2b3c` |
-| M3B-REV-14 | Fixed as W2-2 says; ruled so by supervisor 2. The state of the session and of the invitation still tell an assigned reviewer (asked of the database: 6 of 6, 12 of 12): owner M6, summary section 5 | `53d3491b` |
-| M3B-REV-15 | Fixed | `3c31d425` |
+| M3B-REV-14 | Fixed as W2-2 says; ruled so by supervisor 2. Closed for `consents` only: the state **and the time** (`sessions.withdrawn_at`) of the session, and the state of the invitation, still tell an assigned reviewer (asked of the database: 6 of 6, 12 of 12): owner M6, summary section 5 | `53d3491b` |
+| M3B-REV-15 | Fixed; closed drives too, found by the database review of the fixes | `3c31d425`, `20261224140000` |
 | M3B-REV-16 | Done: 28 more cases, each named constraint was dropped once and its cases failed; the coverage list is merged with it | `3c31d425`, `53d3491b`, `720b435f` |
 | M3B-REV-17 | With the second writer (branch `m3b/fix-tests`), not there yet. **Before the first staging deploy** | |
 | M3B-REV-18 | Accepted by supervisor 2, summary section 5; owner M8 | |
@@ -60,6 +60,10 @@ Two fresh Opus reviewers, spec and security: both **PASS WITH FINDINGS**, no Blo
 its fake clock ran out while the code of the parts loaded in real time. It loads them first now.
 
 **The REVIEW chat has confirmed** both High findings and CONF-2 on `f8064e12` ("Confirmation 1" in `docs/reviews/M3b.md`).
+
+## Reviews of everything after `d1c848e9`
+**Database** (fresh Opus reviewer, on `f374852d`): PASS WITH FINDINGS, four Lows. A pending request on a closed drive still brought a reminder (fixed, `20261224140000`); the end of a
+link before a send, and a card below the cutoff, had no case (added); the row of REV-14 above did not name the time (corrected). It dropped 19 constraints one by one: each made its case fail.
 
 ## What no second pair of eyes has seen yet
 Everything after `d1c848e9`: `d0846c6b`, REV-3 to REV-7, 12 to 16, 24, the leftovers and the browser-test changes. A fresh spec and security review, and a database
