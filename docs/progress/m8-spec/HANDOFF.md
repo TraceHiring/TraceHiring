@@ -2,6 +2,11 @@
 
 Branch `m8/spec` from `trace/main` = `b87dc941`. Documents only. The repo wins over this file. Coordination: the chat "Trace supervisor 2: M3b to closed beta" (since 2026-12-24, 08:00).
 
+## PAUSED on 2026-12-24 by the founder's wish, until a message of the supervisor that starts with "RESUME"
+- **Done:** revision 5 with the founder's noon answers. A fresh spec review of it gave PASS WITH FINDINGS (3 High, 8 Medium, 7 Low); all 18 are worked in. **The fixes are not confirmed yet:** the same reviewer was still reading them at the pause.
+- **Next:** work in what the confirmation says (its findings are added below when they come), write the review record of revision 5 at the end of `specs/m8-beta-gate.md`, report the final commit to the supervisor.
+- **Open:** the table "Still open" in `specs/m8-beta-gate.md` section 8.1; the new hand-over sentences for M4 to M7 (register, section 7) still have to be passed on; ADR-047 is written in M8 BUILD 2.
+
 ## Where we are
 - Phase **SPEC done**, revision 5. Main file `specs/m8-beta-gate.md`; parts `m8-register`, `m8-load-test`, `m8-operations`, `m8-release`, `m8-production`, `m8-people`. Working papers `rows-a.md` to `rows-d.md` (408 collected checks).
 - Reviews: done. Last verdict **PASS** on `ff860ae6`; the record stands at the end of the main file. **The founder approved the plan on 2026-12-24**, on a summary in plain words, not on the text.
