@@ -10,21 +10,16 @@ it handed over to **"Trace supervisor 2: M3b to closed beta"** (session `local_6
 - **Both outage gates passed on M3b code** (REV-10): run 51505005136 on `fba3f648`, 20 minutes without a network and 30 without Postgres. Once more on the final commit.
 - Every finding of the review has a fix or a ruling, and so have those of the three fresh reviews of everything after `d1c848e9` (database, spec, security: each PASS WITH
   FINDINGS); all of it is in the same document.
-- Linux CI green in all five jobs: `f374852d` (51517915599), `356ddaaa`, `8ccd2dab` (51524317311, with the browser case that reads the tracks after "Withdraw"). `6cedcb03` was
-  running when this was written.
-- Suites on `6cedcb03` here: candidate 2,231; recruiter 1,454 on `8ccd2dab`. Last database gate on a fresh database: 6,521 rls and 180 catalog assertions; **6,527 expected** since `356ddaaa`.
+- **Full serial `pnpm verify`: exit 0 on `9a3cd41c`** (2026-12-24, 12:28 to 12:40): 16,135 unit tests; 6,527 rls and 180 catalog assertions on a fresh database, with every race. After it only documents
+  changed. Linux CI was green in all five jobs on `8ccd2dab` (51524317311); the runs of the tip: `gh run list --branch m3b/integration`.
 - Staging runs M3a: last deployed from `main` at `b87dc941`. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a
   workflow by hand: the supervisor starts the outage run on request.
 
 ## Next steps, in this order
-1. **`m3b/fix-scripts`**, if it is not merged yet: the scanner's rules, the check of the browser reports, `lock_timeout` in the 14 M3b migrations (approved by the supervisor), an input of its own
-   for the staging browser job. Its security review was PASS WITH FINDINGS on `9c46d894`; the six fixes (SCR-1 to SCR-6) need a short confirming look before the merge.
-2. The confirming look at SEC-1 to SEC-4 (`6cedcb03`), if its result is not in `m3b-fix-round.md` yet.
-3. **`pnpm test:rls` on a fresh database with the races** (five seconds of `lock_timeout` must not break a race that waits on purpose), then the **full serial `pnpm verify`**, push, and read the Linux
-   CI on exactly that commit. The first `e2e-local` run after the merge uploads its reports by the new check: look at its log.
-4. **Name the commit to the supervisor**, who starts the outage run on it (its `e2e-local` has to be green too), and then to the REVIEW chat with both runs. The founder allows the merge into `main`
+1. **Read the Linux CI of the tip**, `e2e-local` too: its first run with the new check of the browser reports (what it copied, what it kept out).
+2. **Name the commit to the supervisor**, who starts the outage run on it (its `e2e-local` has to be green too), and then to the REVIEW chat with both runs. The founder allows the merge into `main`
    and onto staging once all of that is green; **the supervisor merges**. Bring the run numbers in summary sections 3, 4 and 8 up to the final commit.
-5. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
+3. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
 **For M4:** say it to the supervisor before a push that changes a migration, `packages/shared`, `session-core.ts` or `session-voice.ts`. M3b's migrations stay within `20261224140000` to `20261224195959`.
 

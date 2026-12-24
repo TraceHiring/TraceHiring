@@ -62,7 +62,7 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 | Upload after "Stop and save", recorded offline | 120 s | **15.9 s** |
 | Upload after "Submit", recorded offline | 120 s | **15.8 s** |
 | The line itself: 1 MiB at 64,000 bytes a second, to the local edge (DC-M3b-1) | 16.4 s ± 20 % | 16.4 s |
-| First load of the candidate app (gzip) | 150 kB | 116.8 kB (`765288dc`) |
+| First load of the candidate app (gzip) | 150 kB | 121.6 kB (`9a3cd41c`) |
 | Font for Hindi, two weights | 120 kB | 103 kB (DC-M3b-5) |
 
 A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible for it on that line. The rest of B and C is the wait until the page tries again after the outage. Run 51414578513, `test-results/m3b-voice-upload.json` in its artifact.
@@ -179,7 +179,8 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | Review | `docs/reviews/M3b.md` on `m3b/review`: BLOCK on `765288dc`, then "Confirmation 1" on `f8064e12`: PASS WITH CONDITIONS, both High findings closed |
 | FIX round | Every finding has a fix or a ruling: `docs/progress/m3b-fix-round.md` |
 | Fresh reviews of everything after `d1c848e9` | Database, spec and security: PASS WITH FINDINGS, none Blocking or High; three Mediums and the Lows are fixed, with a confirming look |
-| Full `pnpm verify`, Linux CI and the outage run on the final commit | The lead names the commit and the runs to the supervisor; they are written here with the close |
+| Full serial `pnpm verify` | Exit 0 on `9a3cd41c`, 2026-12-24 12:28 to 12:40: 16,135 unit tests passed, 2 skipped by design; 6,527 rls and 180 catalog assertions on a fresh database with every race; no secret in five builds |
+| Linux CI and the outage run on the tip | After `9a3cd41c` only documents changed. The runs are named to the supervisor and written here with the close |
 | "Confirmation 2" of the REVIEW chat | After those runs |
 | Merge into `main`, staging | The supervisor, once all of that is green (the founder allowed it); section 8 first |
 | Before M8 | The deferred rows of section 5, the phone test, the native review of the Hindi texts |
