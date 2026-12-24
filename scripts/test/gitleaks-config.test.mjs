@@ -2,7 +2,7 @@
 // global allowlist regex is anchored (S1.4 N10-N13 security re-review). Real gitleaks, required on every
 // machine and in CI; these tests fail, never skip, if it is missing.
 import { spawnSync } from 'node:child_process';
-import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomInt } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -234,6 +234,55 @@ describe('real gitleaks with the repository config (run at the repository root)'
     expect(rules(line())).toContain('trace-named-secret');
   });
 
+  // A-AUD-22 review: a short pepper can be random and hold no digit, so "no digit" is no sign of a name. Every value here
+  // is letters only, in every length from the rule's 16 characters up.
+  const letters = (alphabet, n) =>
+    Array.from({ length: n }, () => alphabet[randomInt(alphabet.length)]).join('');
+  const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+  const UPPER = LOWER.toUpperCase();
+  const words = (n, sep) => Array.from({ length: n }, () => letters(LOWER, 5)).join(sep);
+  const capital = (w) => `${w[0].toUpperCase()}${w.slice(1)}`;
+
+  it.each([
+    ['mixed case', (n) => letters(LOWER + UPPER, n)],
+    ['lower case', (n) => letters(LOWER, n)],
+    ['upper case', (n) => letters(UPPER, n)],
+    [
+      'base64url with a _ and a -',
+      (n) => `${letters(LOWER + UPPER, n - 6)}_${letters(UPPER, 2)}-ab`,
+    ],
+  ])(
+    'trace-named-secret: a pepper of letters only, %s, 16 to 24 and 32 characters',
+    (_name, make) => {
+      const lengths = [16, 17, 18, 19, 20, 21, 22, 23, 24, 32];
+      const lines = lengths.map((n) => `MEMBER_INVITE_PEPPER=${make(n)}`);
+      expect(rules(lines.join('\n')).filter((id) => id === 'trace-named-secret')).toHaveLength(
+        lengths.length,
+      );
+    },
+  );
+
+  it.each([
+    ['words joined by _', () => `MEMBER_INVITE_PEPPER=${words(4, '_')}`],
+    ['words joined by -', () => `MEMBER_INVITE_PEPPER=${words(4, '-')}`],
+    [
+      'words in camelCase',
+      () => `dev_kek: '${letters(LOWER, 5)}${capital(words(1))}${capital(words(1))}Ab'`,
+    ],
+    [
+      'its own name with a random tail',
+      () => `PEPPER=member_invite_pepper_${letters(LOWER + UPPER, 20)}Aa`,
+    ],
+    ['its own name with a random word', () => `PEPPER=member_invite_pepper_${letters(LOWER, 16)}`],
+    ['the type name with a random tail', () => `PEPPER=SecretsStoreSecret${letters(LOWER, 8)}`],
+    [
+      'a database password of letters only',
+      () => ['API_DB_URL', `api_login:${letters(LOWER, 20)}@db.example.test/db`].join('='),
+    ],
+  ])('trace-named-secret: a passphrase or a near miss of an allowed name: %s', (_name, line) => {
+    expect(rules(line())).toContain('trace-named-secret');
+  });
+
   it('the three rules pass placeholders, the local default, public keys and code', () => {
     const lines = [
       url('${DB_PASSWORD}'),
@@ -247,6 +296,12 @@ describe('real gitleaks with the repository config (run at the repository root)'
       ),
       'const pepper = await env.MEMBER_INVITE_PEPPER.get();',
       'MEMBER_INVITE_PEPPER: SecretsStoreSecret;',
+      // The secret's own name as the value: the error codes of the repo, a constant, a variable.
+      "if (pepper === '') return { pepper: 'member_invite_pepper_empty' };",
+      "const MEMBER_INVITE_PEPPER = 'member_invite_pepper_unavailable';",
+      'const names = { pepper: MEMBER_INVITE_PEPPER, kek: KEY_MANAGER_DEV_KEK };',
+      'const values = { pepper: memberInvitePepper, kek: localDevKekValue };',
+      `API_DB_URL=${url('password', { user: 'user' })}`,
       "const kek = randomBytes(32).toString('base64');",
       'SUPABASE_STAGING_DB_URL: ${{ secrets.SUPABASE_STAGING_DB_URL }}',
     ];
