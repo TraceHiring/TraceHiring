@@ -35,7 +35,7 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 
 | Line | Proof (spec §14) | Status |
 | --- | --- | --- |
-| Voice audio uploaded within 2 minutes after submit at 512 kbit/s | AT-M3b-01 `e2e/tests/m3b-voice-upload.spec.ts`; 15, 16 | green on Linux (51414578513); units in verify. Numbers: section 4 |
+| Voice audio uploaded within 2 minutes after submit at 512 kbit/s | AT-M3b-01 `e2e/tests/m3b-voice-gate.spec.ts`; 15, 16 | green on Linux (51507089319 on `feb9092e`); units in verify. Numbers: section 4 |
 | No camera or microphone before a consent record | AT-M3b-02 `m3b-consent-gate.spec.ts`; 03 | green on Linux (51414578513), four cases; guard in verify |
 | Withdrawal only through the explicit action | AT-M3b-04 `m3b-withdrawal.spec.ts`; 05 | green on Linux (51414578513), also on hold and during an upload; units in verify |
 | axe clean on every candidate screen, English and Hindi | AT-M3b-06 `m3b-axe.spec.ts` | green on Linux (51414578513): 45 states, each in English and Hindi, no finding |
@@ -84,6 +84,16 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | Voice upload on a low-end phone and on staging | AT-M3b-01 and DC-M3b-3 | M8 load test |
 | Nudges for signals other than a full-screen exit | AT-M3b-18 | M4 |
 | A rule about phones in the test (plan §3.2 names one, no source says which) | The rules say what holds today | Founder, with M4 or M6 |
+| The reminder of an open extra-time request really arrives (M3B-REV-11) | AT-M3b-39: the row and the message are written, with a fake sender | M8, with the real mail sender |
+| Safari, on iPhone and Mac (M3B-REV-11) | Chromium on Linux; the recorder's choice of a format in units | M8, before the first real candidate |
+| Time in the help panel as context for a signal (M3B-REV-11) | The page sends when help opens and closes | M4 |
+| A spoken answer has no score yet, and a test with spoken questions no result for that part (M3B-REV-11) | Recordings are stored whole, with their hashes | M5 |
+| "Preview as candidate" for a recruiter (M3B-REV-11) | None | M6 |
+| W3-LOW-1: the edge's list of recordings names a place in the test, not whose recording it is | Accepted for the beta (supervisor 2, 2026-12-24): the pieces are the same candidate's, and the edge refuses the wrong ones by their hash | M4, which changes the edge and the contracts anyway |
+| LAST-1: after a crash of the test screen and a login that has run out, words that were only in the memory of the page are gone | Accepted (supervisor 2): the browser asks before the page goes (M3B-REV-22) | none |
+| LAST-4: with a full store, words that came back can still be counted as lost | Accepted (supervisor 2): it errs on the safe side | none |
+| 14 rights in the database that no code uses (`docs/progress/m3b-coverage.md`) | Kept (supervisor 2): none opens the rows of another workspace | M8, security stream |
+| `private.mirror_session`, which no role may run and many tests use | Kept | M7 |
 | Native review of every Hindi text, counsel's of the notice | AT-M3b-24, every text marked `pending` | Founder, before M8 |
 
 ## 6. Defects that the test phase found in the product
@@ -111,7 +121,7 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | A-D1-07, C-23 | The browser tests run on every pull request to `main`, and a skipped run does not count | Workflow done (`270a35e7`), closes with the M3b merge. The setting "branches up to date" of the ruleset is the founder's |
 | A-D1-09 | A second candidate's link in one tab never opens the first one's test; a closed page asks again | `e2e/tests/m3a-links.spec.ts`, green on Linux; real devices: DC-M3b-8, founder |
 | C-21 | Critical-module coverage list | Section 3: done but for triggers, grants and the last TypeScript run |
-| C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01, green on Linux (51414578513), section 4 |
+| C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01 `m3b-voice-gate.spec.ts`, green on Linux (51507089319), section 4 |
 | C-57, C-58, C-59, C-60, C-61 | Consent gate; withdrawal; axe and keyboard; rule 8 allow-list; practice, status page, reload during a late upload | AT-M3b-02, 04, 06, 07, 25, 10, 20, 31, 37, green on Linux (51414578513) |
 | C-63 | Wave 0 code that no reviewer saw (`a1f8923`, and `8c49334` to `072fc40`) | For the M3b REVIEW, **open** |
 | C-94 | W3-LOW-1 | **open** |
@@ -131,6 +141,7 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 - **Keep CI's order: api, jobs, edge, pages.** The order noted earlier (app, edge, api) is worse: staging's edge refuses the new app's consent and start, the new edge refuses the old api's answers, and jobs that are older than the edge drop final messages with new fields.
 - **What breaks with CI's order:** between api and edge (11 and 21 seconds in those runs; the time Cloudflare needs to spread a version comes on top and is not known) every check of a one-time code and every start of a test fails with a network error, because the edge that still runs checks the api's answers strictly (`workers/edge/src/rpc.ts`). A code used then is spent; a new one can be asked for after 30 seconds. A running test goes on: its requests never reach the api.
 - Until the pages are out (18 to 26 seconds more), the lists in a recruiter tab that is already open show an error until it is loaded again, and a candidate after the consent opens the link again.
+- **It costs a candidate more than those seconds (M3B-REV-19).** Whoever used a code in the window can wait up to 10 minutes for the next one that works. A start whose answer was lost has given its grant: until that has run out, the length of the test, the time can be neither moved nor the invitation revoked. Nobody can log in again to a test that runs, so a page that is closed in the window stays out until the edge is new.
 - No case was found in which an answer is lost.
 - **Before it:** a grievance contact for every org (without it nobody can consent to a new test), no open lobby or test. If the job stops between api and edge, run it again at once.
 - **A small tolerant change** (drop unknown fields of an answer instead of refusing it, in that file and in `apps/recruiter/src/api/client.ts`) does not help this deploy, because the strict reader is the one that runs already. It would make later deploys harmless and matters from production's second one on. It loosens a check that a security review asked for, so it needs one: proposed for M8, not built.
