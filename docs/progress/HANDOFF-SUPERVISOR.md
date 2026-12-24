@@ -17,8 +17,9 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 | M8 | `m8/spec` `f116df86` | approved by the founder on 24 December with the answers in build-notes section 0 |
 
 ## Chats
-- **M3b BUILD 6** is the M3b lead again since 24 December, about 09:35 IST, and finishes the FIX round (BUILD 7 is full and rests). Its order of work and my rulings are in its chat.
-  Both High findings are fixed; `f8064e12` is green (CI 51501927210, 60 browser tests). State of every finding: `docs/progress/m3b-fix-round.md`.
+- **M3b BUILD 6** finishes the FIX round (up to 92 % of its context): database gate green, full verify runs on `9a3cd41c` since about 12:30 IST; it then pushes and names the final commit. I start
+  the outage run on that commit and send it to the reviewer. **M3b BUILD 8** (`local_96c3fc0e-5785-491b-be2f-6e025da1347b`) has read everything and waits for "GO M3b BUILD 8": findings of
+  confirmation 2, the close documents, then the two hardening pieces (it needs my word on frozen files). State of every finding: `docs/progress/m3b-fix-round.md`.
 - **M3b REVIEW**: PASS WITH CONDITIONS on `fba3f648` for the start of M4 and M5; both High findings and REV-9 closed. It rests until the final commit is named, then writes confirmation 2.
   Outage run 51505005136 on `fba3f648`: both gates passed (20 and 30 minutes). The red `m3b-withdrawal` test in it was a race in the test, proved and fixed (`86392ae0`). New: REV-28 (Medium,
   a question lost in a short outage is not asked for again), with BUILD 6; REV-29 (Low) accepted with conditions, owner M8.
@@ -56,6 +57,10 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 - No manual start of the workflow with the e2e jobs on staging before its report check exists (M8 register R-41); the local browser job gets the check in the M3b fix round.
 - `private.current_integrity_bundle()` answers 'b1' until M4's streams S1 to S6 are merged; the switch to 'b2' is part of M4's exit gate.
 - Founder checks of M4 (typing on the phone, page in the background): drafted in the shared notes, wait for M4's test page; not before.
+- **Still to pass on, when a chat is free (documents only):** the founder's noon answers of 24 December to M8 SPEC (all rows; the store for logs needs an ADR and a stream; the gate rows R-75, R-83,
+  R-80; G-14 with the fallback "people grade") and to M6 SPEC, which also keeps the M7 spec (no promise that a deletion reaches the logs; all periods as settings, because rule 8(3) of the DPDP
+  Rules may ask for one year from about May 2027; people may grade all written answers). M4 and M5 have them. Research: shared notes, `founder-answers-2026-12-24-noon.md`.
+- Support line: the mailbox works by the founder's word; set `VITE_TRACE_SUPPORT_EMAIL` for staging with the M3b deploy.
 - Order of a staging deploy: as CI does it. Set a grievance contact for every org there before the first M3b deploy. Synthetic data only.
 
 ## Founder: open
