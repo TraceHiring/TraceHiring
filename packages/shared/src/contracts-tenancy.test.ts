@@ -245,9 +245,18 @@ describe('AuditDetails', () => {
     'member_invite.cancel': { member_invite_id: ID },
     'member_invite.provisioned': { member_invite_id: ID },
     'member_invite.failed': { member_invite_id: ID },
+    // M5: the operator functions of scoring.
+    'grading.config_add': { kind: 'mock' },
+    'grading.config_activate': { previous_config_id: null },
+    'grading.calibration_add': { grader_config_id: ID, passed: false },
+    'grading.speaking_set': { enabled: true, validated: false },
+    'grading.version_bind': { grader_config_id: ID },
+    'grading.real_candidates': { enabled: true },
+    'grading.requeue': { items: 2 },
+    'grading.spread_read': {},
   };
-  it('covers exactly the 16 events of spec §2.4, the 9 of D1 (specs/d1-demo-slice.md §3.4; test.retire: DB review m1 m-5) and the 23 of M1 (R5-14, R5-26; item.key_review)', () => {
-    expect(AUDIT_ACTIONS).toHaveLength(48);
+  it('covers exactly the 16 events of spec §2.4, the 9 of D1 (specs/d1-demo-slice.md §3.4; test.retire: DB review m1 m-5) the 23 of M1 (R5-14, R5-26; item.key_review) and the 8 of M5', () => {
+    expect(AUDIT_ACTIONS).toHaveLength(56);
     expect(Object.keys(AuditDetails).sort()).toEqual([...AUDIT_ACTIONS].sort());
   });
   it('limits a media link to 5 minutes and media details to ids (rule 8)', () => {
