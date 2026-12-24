@@ -242,7 +242,7 @@ describe('the bucket', () => {
     const allowed = [
       `${mine}/probe.json`,
       voice(ORG_ID, SESSION_ID),
-      voice(ORG_ID, SESSION_ID, `${RULESET_ID}-12-2.mp4`),
+      voice(ORG_ID, SESSION_ID, `${RULESET_ID}-12-2.m4a`),
       voice(ORG_ID, SESSION_ID, `${RULESET_ID}-2-1-follow-up.webm`),
     ];
     for (const key of allowed) expect(await evidence.get(ids, key)).toBeNull();
