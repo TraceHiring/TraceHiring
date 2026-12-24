@@ -4,7 +4,7 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import type { CandidateUi } from './candidate-ui.js';
 import { readDb } from './db.js';
-import { env, poll } from './http.js';
+import { env, poll, sleep } from './http.js';
 
 /** apps/candidate/src/{help,status,lobby,i18n}, typed by hand: a change to that copy is a change here. */
 export const SCREEN_COPY = {
@@ -43,6 +43,9 @@ export const SCREEN_COPY = {
 
 // ---- a device for each candidate ---------------------------------------------------------------------------------------
 
+/** How long a device may take to go. */
+const CLOSES_WITHIN_MS = 30_000;
+
 /**
  * Runs `use` with a browser context of its own, another device to the app, so that several candidates can go side by side. When it
  * fails, a picture of each open page goes into the report: such a context has no video.
@@ -63,7 +66,9 @@ export const onOwnDevice = async <T>(
     }
     throw error;
   } finally {
-    await context.close();
+    // A page that was crashed on purpose can leave Chromium waiting here for ever (CI run 51489893076), and the candidates beside it
+    // would run into the time limit of the test. Everything is checked by now; the browser goes with its worker.
+    await Promise.race([context.close(), sleep(CLOSES_WITHIN_MS)]);
   }
 };
 
