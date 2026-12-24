@@ -6,7 +6,12 @@ import { noticeSha256 } from './canonical-notice.js';
 import { TicketKind, WarmupEdit } from './contracts-m4.js';
 import { captureSignalsV4, PRESETS_V2 } from './contracts-m4-settings.js';
 import { NOTICE_SECTIONS, splitNotice, type NoticeLanguage } from './notice-v2.js';
-import { renderNoticeV3, STORAGE_PLACE_LINE, type NoticeV3Input } from './notice-v3.js';
+import {
+  renderNoticeV3,
+  SECURITY_LOG_DAYS,
+  STORAGE_PLACE_LINE,
+  type NoticeV3Input,
+} from './notice-v3.js';
 import { SESSION_FACT_KINDS } from './session-facts.js';
 import {
   SIGNAL_KIND_NAMES_V2,
@@ -93,7 +98,7 @@ const KIND_WORDS: Readonly<Record<SignalKindV2, Words>> = {
   stream_was_copied: COPIES,
   // The same picture file, or the same browser together with a similar answer (M4-25): both are named.
   duplicate_material: [
-    'the files of your pictures and the number of your browser',
+    'the records of your typing, the files of your pictures and the number of your browser',
     'आपकी तस्वीरों की फ़ाइलों और आपके ब्राउज़र की संख्या',
   ],
   grader_instruction: ['addressed to the grading program', 'अंक देने वाले प्रोग्राम के लिए'],
@@ -221,18 +226,20 @@ describe('notice v3 names what is recorded (AT-M4-33)', () => {
 
   // A change here means notice v4 once a consent has been stored, never a new vector.
   it.each([
-    ['en', 'a2993f2a234bfeb00ada41857a4fb04cc903fff593cb75a8fea26812ca3d2797'],
-    ['hi', '2a8f7e396cbd1e4bf7bdabe4cb3087f8d4c0844a79a2cb7c5bf1b935f060593a'],
+    ['en', 'aced5609495d25374d0c6cd5bf298d9ebcd88feea0dd814ada860229962be6c6'],
+    ['hi', 'cfbf49f25cb858cf6d4429cafa0fd7563f0fd49495ebb97958fb3c8806380dc4'],
   ] as const)('%s: vector: the hash of the notice with everything on', async (l, hash) => {
     expect(await noticeSha256(render(l))).toBe(hash);
   });
 });
 
 describe('who sees it', () => {
-  // A4-40, exact text, with the pictures (R3): without this line nobody of the hiring team may ever play a voice answer.
+  // A4-40 with the pictures (R3): without this line nobody of the hiring team may ever play a voice answer. It is true for everybody
+  // who can open one: assigned staff and reviewers, hiring managers (pictures of advanced people, M6 4.8), and graders from outside
+  // whom the employer has assigned (F-M8-7). Trace staff can open neither (M6-35, M6 4.16), so the line does not name them.
   const LISTEN = {
-    en: 'People of the hiring team who are assigned to your test can look at your photo and pictures and listen to your voice answers.',
-    hi: 'भर्ती टीम के जो लोग आपके टेस्ट के लिए नियुक्त हैं, वे आपकी फ़ोटो और तस्वीरें देख सकते हैं और आपके बोले गए उत्तर सुन सकते हैं।',
+    en: 'People of the hiring team who are assigned to your test can look at your photo and pictures and listen to your voice answers. Among them can be hiring managers, and experts who grade answers for Example Hiring Pvt Ltd.',
+    hi: 'भर्ती टीम के जो लोग आपके टेस्ट के लिए नियुक्त हैं, वे आपकी फ़ोटो और तस्वीरें देख सकते हैं और आपके बोले गए उत्तर सुन सकते हैं। इनमें भर्ती का फ़ैसला करने वाले मैनेजर और Example Hiring Pvt Ltd के लिए उत्तरों पर अंक देने वाले विशेषज्ञ भी हो सकते हैं।',
   };
   const DECIDES = {
     en: 'decides why your data is used',
@@ -252,22 +259,83 @@ describe('who sees it', () => {
     );
     expect(render(l)).not.toMatch(/कोई (?:भी )?नहीं सुन/);
   });
-  it('Claude grades what is written, people what is spoken (founder, 2026-12-24)', () => {
+  // Founder, 2026-12-24, noon: if Claude is not ready in time, people grade the written answers too. The words are true either way,
+  // and so are those about speech to text: the beta has no provider for it (F-M8-7).
+  it('Claude or a person grades what is written, people what is spoken', () => {
     const en = cardOf(render('en'), 'access').join('\n');
-    expect(en).toContain('The computer program Claude grades your written answers.');
-    expect(en).toContain('People of the hiring team listen to your spoken answers and grade them.');
-    expect(en).toMatch(/service provider turns your spoken answers into text/);
+    expect(en).toContain(
+      '- Your written answers are graded by the computer program Claude or by a person. Your spoken answers are graded by people, who listen to them.',
+    );
+    expect(en).toContain('A service provider may turn your spoken answers into text.');
     expect(en).toMatch(/speaking level may be estimated/);
     const hi = cardOf(render('hi'), 'access').join('\n');
-    expect(hi).toContain('कंप्यूटर प्रोग्राम Claude देता है');
-    expect(hi).toContain('भर्ती टीम के लोग सुनते हैं और उन पर अंक देते हैं');
+    expect(hi).toContain('कंप्यूटर प्रोग्राम Claude या कोई व्यक्ति देता है');
+    expect(hi).toContain('आपके बोले गए उत्तरों पर अंक लोग देते हैं, जो उन्हें सुनते हैं');
+    expect(hi).toContain('टेक्स्ट में बदल सकता है');
+    // Nowhere else is Claude named alone.
+    for (const l of LANGUAGES) expect(render(l).split('Claude')).toHaveLength(2);
+  });
+  it('who takes the test without a camera is checked at the next interview (F-M8-16)', () => {
+    expect(cardOf(render('en'), 'full')).toContain(
+      'If you take the test without a camera: the employer checks who you are at the next interview instead.',
+    );
+    expect(cardOf(render('hi'), 'full')).toContain(
+      'अगर आप बिना कैमरे के टेस्ट देते हैं: इसके बदले नियोक्ता अगले इंटरव्यू में आपकी पहचान जाँचता है।',
+    );
+  });
+  // R4: a promise to the candidate is not made weaker because a mark is convenient for staff.
+  it('the report never says that an accommodation was used, or which one (R4)', () => {
+    expect(cardOf(render('en'), 'record')).toContain(
+      '- a request for an accommodation or extra time: the employer sees how much extra time was asked for. Your report never says that you use an accommodation, or which one',
+    );
+    expect(render('en')).not.toMatch(/sees that an accommodation/);
+    expect(cardOf(render('hi'), 'record').join('\n')).toContain(
+      'आपकी रिपोर्ट में यह कभी नहीं लिखा होता कि आप कोई विशेष सुविधा लेते हैं, या कौन-सी',
+    );
+    expect(render('hi')).not.toContain('कोई सुविधा दी गई');
+  });
+});
+
+// F-M8-17, 2026-12-24. The period is a setting; nothing may promise that a deletion reaches the logs.
+describe('security logs', () => {
+  const line = (l: NoticeLanguage, days = SECURITY_LOG_DAYS) =>
+    cardOf(renderNoticeV3(input(l), STORAGE_PLACE_LINE, days), 'access').filter((x) =>
+      x.includes(l === 'en' ? 'security logs' : 'सुरक्षा लॉग'),
+    );
+  it('says what is in them, for how long and why, and that a deletion does not shorten it', () => {
+    expect(SECURITY_LOG_DAYS).toBe(180);
+    expect(line('en')).toEqual([
+      '- We keep security logs for 180 days, because Indian cyber-security rules ask for it: random ids, times, status codes and, where it is recorded, the IP address. They contain no name, email address or answer. A withdrawal or a request to delete your data does not shorten this.',
+    ]);
+    expect(line('hi')).toEqual([
+      '- हम सुरक्षा लॉग 180 दिन तक रखते हैं, क्योंकि भारतीय साइबर सुरक्षा नियम इसकी माँग करते हैं: रैंडम पहचान संख्याएँ, समय, स्थिति कोड और, जहाँ वह दर्ज होता है, IP पता। इनमें आपका नाम, ईमेल पता या कोई उत्तर नहीं होता। सहमति वापस लेने या अपना डेटा हटाने का अनुरोध करने से यह समय कम नहीं होता।',
+    ]);
+  });
+  it.each(LANGUAGES)('%s: the number of days is a value that can be set', (l) => {
+    expect(line(l, 365)).toEqual([line(l)[0]?.replace('180', '365')]);
+    for (const bad of [0, -1, 1.5, 1000, Number.NaN]) {
+      expect(() => line(l, bad)).toThrow('notice number refused');
+    }
+  });
+  it.each(LANGUAGES)('%s: an IP address is named there and nowhere else', (l) => {
+    const others = render(l).replace(line(l)[0] ?? 'missing', '');
+    expect(others).not.toMatch(/\bIP\b|address (?:of|from) (?:your|the) (?:device|connection)/);
+  });
+  it.each(LANGUAGES)('%s: no line says that everything is deleted', (l) => {
+    expect(render(l)).not.toMatch(
+      /(?:all|every|everything|all of) (?:your )?(?:data|records?) (?:is|are) deleted/i,
+    );
+    expect(render(l)).not.toMatch(/(?:सारा|पूरा|सभी) डेटा हटा/);
   });
 });
 
 describe('where answers are stored (A4-44, F-M8-3)', () => {
-  /** Places by name, and words for one. The Data Protection Board of India is an authority to complain to, not a place of data. */
+  /**
+   * Places by name, and words for one. Not a place of data: the Data Protection Board of India, to whom one can complain, and the
+   * Indian rules that ask for the security logs.
+   */
   const PLACE =
-    /\bindia\b|mumbai|hyderabad|singapore|europe|germany|united states|\busa?\b|region|data cent|abroad|outside|भारत(?!ीय डेटा संरक्षण)|मुंबई|हैदराबाद|सिंगापुर|यूरोप|अमेरिका|विदेश|सर्वर/i;
+    /\bindia\b|mumbai|hyderabad|singapore|europe|germany|united states|\busa?\b|region|data cent|abroad|outside|भारत(?!ीय (?:डेटा संरक्षण|साइबर सुरक्षा नियम))|मुंबई|हैदराबाद|सिंगापुर|यूरोप|अमेरिका|विदेश|सर्वर/i;
   const withoutBoard = (text: string) => text.replaceAll('Data Protection Board of India', '');
 
   it.each(LANGUAGES)('%s: while the line is open, no text names a place', (l) => {
@@ -326,7 +394,7 @@ describe('the texts of v3', () => {
     expect(en).toContain('Files are compared, never faces.');
     expect(en).toContain('It is typed and optional');
     for (const l of LANGUAGES) {
-      expect(render(l)).not.toMatch(/cheat|suspic|fraud|dishonest|violation|gaze|IP address/i);
+      expect(render(l)).not.toMatch(/cheat|suspic|fraud|dishonest|violation|gaze/i);
       expect(render(l)).not.toMatch(/धोखा|संदेह|बेईमान|उल्लंघन/);
     }
   });

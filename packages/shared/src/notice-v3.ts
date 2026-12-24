@@ -17,6 +17,12 @@ export const NOTICE_RENDERER_V3 = 'notice-v3';
  */
 export const STORAGE_PLACE_LINE: Readonly<Record<NoticeLanguage, string>> | null = null;
 
+/**
+ * How long security logs are kept (F-M8-17, CERT-In Directions of 28 April 2022, para iv: 180 days). A setting like the line above,
+ * with the same limit: once a consent to v3 is stored, another number is another text and needs a notice v4.
+ */
+export const SECURITY_LOG_DAYS = 180;
+
 /** What a session of the test may take, from the pinned package (PackageIntegrityV4.monitoring and the pinned rule table). */
 export interface NoticePictures {
   regular: number;
@@ -174,15 +180,19 @@ const field = (value: string): string => {
   if (!fitsNotice(value)) throw new Error('notice field refused');
   return value;
 };
-const count = (n: number): number => {
-  if (!Number.isInteger(n) || n < 0 || n > 99) throw new Error('notice number refused');
+const count = (n: number, min = 0, max = 99): number => {
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error('notice number refused');
   return n;
 };
 
-/** The whole notice as shown and hashed. `storagePlace` is for the test of the open line; everybody else leaves it out. */
-export function renderNoticeV3(input: NoticeV3Input, storagePlace = STORAGE_PLACE_LINE): string {
+/** The whole notice as shown and hashed. The two settings are parameters for the tests alone; everybody else leaves them out. */
+export function renderNoticeV3(
+  input: NoticeV3Input,
+  storagePlace = STORAGE_PLACE_LINE,
+  securityLogDays: number = SECURITY_LOG_DAYS,
+): string {
   const { language: l, captured, pictures } = input;
-  Object.values(pictures).forEach(count);
+  for (const n of Object.values(pictures)) count(n);
   const on: string[] = [];
   const off: string[] = [];
   if (input.warmup) on.push(WARMUP[l]);
@@ -199,6 +209,7 @@ export function renderNoticeV3(input: NoticeV3Input, storagePlace = STORAGE_PLAC
     grievanceContact: field(input.grievanceContact),
     recordedSignals: list(on),
     notedSignals: list(off),
+    securityLogDays: String(count(securityLogDays, 1, 999)),
     storagePlace: storagePlace === null ? '' : `- ${storagePlace[l]}`,
   });
   return canonicalNoticeText(template, values);
