@@ -93,6 +93,24 @@ describe('ReportPage (AT-D3)', () => {
     controller.stop();
   });
 
+  // R1 of M4's Wave 0: the number counts what was expected of this test, not what was watched.
+  it('every shown result says what evidence strength means and the same neutral sentence', async () => {
+    const strong = { ...INTEGRITY_READY, band: 'clear', evidenceStrength: 1, photoMissing: true };
+    for (const body of [INTEGRITY_READY, strong]) {
+      const { controller } = setup({ ...allReady, integrity: () => json(body) });
+      controller.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const { text } = region(render(controller), 'integrity-card');
+      expect(text).toContain(
+        'Evidence strength is how much of the data that this test expected has arrived.',
+      );
+      expect(text).toContain(
+        'Not every signal is collected in every test. The report never says why.',
+      );
+      controller.stop();
+    }
+  });
+
   it('the two cards share the same width and height classes and the same order', async () => {
     const { controller } = setup(allReady);
     controller.start();

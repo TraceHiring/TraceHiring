@@ -35,6 +35,18 @@ const tellsNoDetail = (card: Lists & { details?: 'assigned_only' | undefined }):
   card.details === undefined ||
   [card.reasons, card.flags, card.timeline, card.signalsByFamily].every((l) => l.length === 0);
 
+/**
+ * R1 (spec 4.6): the strength is the share of what this test expected; from a family that was not collected nothing was expected. So
+ * the number never says that everything was watched, and nobody may write that it does.
+ */
+export const EVIDENCE_STRENGTH_MEANS =
+  'Evidence strength is how much of the data that this test expected has arrived.';
+/** On every report that shows a result, on both sides, whatever was collected: the same sentence for all. */
+export const NOT_EVERY_SIGNAL = Object.freeze({
+  en: 'Not every signal is collected in every test. The report never says why.',
+  hi: 'हर टेस्ट में हर संकेत दर्ज नहीं किया जाता। रिपोर्ट कभी नहीं बताती कि ऐसा क्यों है।',
+});
+
 export const IntegrityCard = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('pending') }),
   // M3b W2-11: a test with spoken answers has no Answer Quality result, and rule 6 shows integrity only after one. M5

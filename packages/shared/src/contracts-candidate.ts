@@ -1739,8 +1739,12 @@ export const LobbyMintRpcOut = z.strictObject({
   /**
    * M3b B-43. Optional: api leaves it out when a started test is resumed without its second login (W2-3). The flags are
    * not api's to know: the edge adds them from its lobby record.
+   * M4 (R2): `hasWriting` false: the test has no written or typing question, so a warm-up has nothing to do and `warmup/begin`
+   * answers `left_out`. The edge keeps it in its lobby record and tells no page. Left out for a test of bundle b1.
    */
-  lobby: LobbyContext.omit({ flags: true }).optional(),
+  lobby: LobbyContext.omit({ flags: true })
+    .extend({ hasWriting: z.boolean().optional() })
+    .optional(),
 });
 
 export const AgeDeclareRpcIn = z.strictObject({ lobbyToken: Jws, adult: z.boolean() });

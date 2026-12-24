@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import {
+  EVIDENCE_STRENGTH_MEANS,
   IntegrityCard,
   IntegrityTimelineRes,
+  NOT_EVERY_SIGNAL,
   TIMELINE_KINDS,
   TimelineEntry,
 } from './contracts-d1-integrity.js';
@@ -39,6 +41,23 @@ describe('the card for staff without an assignment (F-M4-2)', () => {
     expect(IntegrityCard.parse(card)).toEqual(card);
     expect(ok(IntegrityCard, bare)).toBe(true);
     expect(ok(IntegrityCard, { ...bare, details: 'all' })).toBe(false);
+  });
+});
+
+// R1: a suppressed family counts as present, so the number may not claim that everything was watched.
+describe('the words beside every result', () => {
+  it('evidence strength is what has arrived of what was expected, never what was watched', () => {
+    expect(EVIDENCE_STRENGTH_MEANS).toBe(
+      'Evidence strength is how much of the data that this test expected has arrived.',
+    );
+  });
+  it('one neutral sentence in both languages; it names no signal, no person and no reason', () => {
+    expect(NOT_EVERY_SIGNAL.en).toBe(
+      'Not every signal is collected in every test. The report never says why.',
+    );
+    expect(NOT_EVERY_SIGNAL.hi).toBe(
+      'हर टेस्ट में हर संकेत दर्ज नहीं किया जाता। रिपोर्ट कभी नहीं बताती कि ऐसा क्यों है।',
+    );
   });
 });
 

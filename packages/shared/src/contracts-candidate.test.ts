@@ -2736,4 +2736,12 @@ describe('what M4 adds to answers of before (specs/m4-capture-integrity.md §6.3
     expect(tagScope.safeParse(id(7)).success).toBe(false);
     expect(warmup.safeParse(undefined).success).toBe(true);
   });
+  // R2: so that `left_out` has an everyday cause. The edge keeps it; a page gets the same answer for every cause.
+  it('a test without anything to write is known to the edge and to no page', () => {
+    const { lobby } = Candidate.LobbyMintRpcOut.shape;
+    const { hasWriting } = lobby.unwrap().shape;
+    for (const v of [true, false, undefined]) expect(hasWriting.safeParse(v).success).toBe(true);
+    const page = Candidate.OtpVerifyRes.shape.lobby.unwrap();
+    expect(Object.keys(page.shape)).not.toContain('hasWriting');
+  });
 });

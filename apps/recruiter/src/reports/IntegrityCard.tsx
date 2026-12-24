@@ -1,6 +1,7 @@
 // The Integrity Signals card (specs/d1-demo-slice.md §6.1). Owned by M4 (specs/m4-capture-integrity.md §12.3). It takes only its own
 // poller snapshot and never sees the score (rule 1).
 import type { IntegrityCard } from '@trace/shared/contracts/d1';
+import { EVIDENCE_STRENGTH_MEANS, NOT_EVERY_SIGNAL } from '@trace/shared/contracts/d1-integrity';
 import { usePoller, type CardPoller, type PollSnapshot } from '../common/poller';
 import { CardShell, Waiting } from './CardShell';
 import styles from './Report.module.css';
@@ -60,6 +61,9 @@ function IntegrityReady({ card }: { card: ReadyIntegrity }) {
       <p className={styles.stats}>
         <span>Evidence strength {card.evidenceStrength.toFixed(2)}</span>
         <span>Coverage {Math.round(card.coveragePct)}%</span>
+      </p>
+      <p className={styles.note}>
+        {EVIDENCE_STRENGTH_MEANS} {NOT_EVERY_SIGNAL.en}
       </p>
       {first !== undefined && <p>{first}</p>}
       {more.length > 0 && (

@@ -100,6 +100,16 @@ describe('rule table m4-v1', () => {
     expect(new Set(tiers)).toEqual(new Set(['T1']));
   });
 
+  // The class of an input is recorded for everybody, an accommodation or not: it is context and never counts.
+  it('what comes of the input class alone is in no rule', () => {
+    for (const kind of ['assisted_input', 'input_nokey']) {
+      expect(
+        rules.filter((r) => r.kinds.includes(kind)),
+        kind,
+      ).toEqual([]);
+    }
+  });
+
   it('has the ten families of spec 4.6 and no photo factor; photo and screen have no rule', () => {
     const listed = /these ten and no others:\*\* `([a-z_, ]+)`/.exec(spec)?.[1]?.split(', ');
     expect(m4v1.families).toEqual(listed);

@@ -613,8 +613,9 @@ export const WarmupReq = z.strictObject({
 export type WarmupReq = z.infer<typeof WarmupReq>;
 export const WarmupPart = z.enum(['write', 'copy', 'camera']);
 /**
- * `left_out`: go straight to the last screen. Nothing says why (A4-37). It is also the answer when writing and copying do not apply
- * to this candidate, because an answer without them would have that one reason; the camera is then tried in the test's first minute.
+ * `left_out`: go straight to the last screen. Nothing says why (A4-37), and the answer is the same byte for byte for every cause: a
+ * test without anything to write, a window that ends within five minutes, a warm-up that is stored already, a session that exists, or
+ * a candidate to whom writing and copying do not apply (R2). The camera is then tried in the test's first minute.
  */
 export const WarmupBeginRes = z.discriminatedUnion('state', [
   z.strictObject({
