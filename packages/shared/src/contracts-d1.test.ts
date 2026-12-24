@@ -448,7 +448,9 @@ describe('results list and review queue: Answer Quality only', () => {
     }
     expect(schemaKeys(ResultRow)).toEqual([
       'belowCutoff',
+      'calibrated',
       'label',
+      'partial',
       'quality',
       'reason',
       'reportId',

@@ -6,6 +6,40 @@ import { z } from 'zod';
 
 const percent = () => z.int().min(0).max(100);
 
+// M5 (specs/m5-scoring.md §4.1; rulings A5-22, A5-37). Two states without a score: a person has to grade a part, or no part could be
+// assessed. Neither names a cause. They come only for test versions from m5-scoring-v1 on.
+const needsAttention = () => z.strictObject({ state: z.literal('needs_attention') });
+const notScorable = () => z.strictObject({ state: z.literal('not_scorable') });
+/**
+ * What a ready result says about itself from m5-scoring-v1 on. Optional, because older versions send neither and the reader is
+ * deployed before the sender. Both or none: use `readyMarks`, which refuses a result that has only one.
+ */
+const marks = () => ({ partial: z.boolean().optional(), calibrated: z.boolean().optional() });
+
+/** The words of these states and marks: the lists and the quality card share them, whatever the cause (rules 1, 2 and 5). */
+export const RESULT_TEXT = {
+  needs_attention: 'Score not available yet: a person needs to grade part of this test',
+  not_scorable: 'No part of this test could be scored',
+  partial: 'Partial: not every question could be assessed',
+  notCalibrated: 'Not calibrated',
+  couldNotLoad: 'This result could not be loaded',
+} as const;
+
+/**
+ * The marks to show beside a ready score, wherever it or its cutoff is shown. Null when only one of the two fields came: then the
+ * screen shows `RESULT_TEXT.couldNotLoad` instead of the score and the cutoff mark, so an absent field never hides the fact.
+ */
+export const readyMarks = (ready: {
+  partial?: boolean | undefined;
+  calibrated?: boolean | undefined;
+}): string[] | null => {
+  if ((ready.partial === undefined) !== (ready.calibrated === undefined)) return null;
+  return [
+    ...(ready.partial === true ? [RESULT_TEXT.partial] : []),
+    ...(ready.calibrated === false ? [RESULT_TEXT.notCalibrated] : []),
+  ];
+};
+
 /** The quality of one row of the two lists. A new schema for each use, so that no two lists share a node. */
 export const resultQuality = () =>
   z.discriminatedUnion('state', [
@@ -15,11 +49,20 @@ export const resultQuality = () =>
     z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
     // M3b W2-10: the candidate withdrew, so the api sends no score and no cutoff mark, whether there was one or not.
     z.strictObject({ state: z.literal('withheld'), reason: z.literal('withdrawn') }),
-    z.strictObject({ state: z.literal('ready'), score: percent(), belowCutoff: z.boolean() }),
+    needsAttention(),
+    notScorable(),
+    z.strictObject({
+      state: z.literal('ready'),
+      score: percent(),
+      belowCutoff: z.boolean(),
+      ...marks(),
+    }),
   ]);
 export const QualityCard = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('pending') }),
   z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
+  needsAttention(),
+  notScorable(),
   z.strictObject({
     state: z.literal('ready'),
     score: z.int().min(0).max(100),
@@ -34,6 +77,7 @@ export const QualityCard = z.discriminatedUnion('state', [
     graderModelId: z.string().min(1).max(64),
     rubricVersion: z.string().min(1).max(64),
     scoringVersion: z.string().min(1).max(64),
+    ...marks(),
   }),
 ]);
 export type QualityCard = z.infer<typeof QualityCard>;
