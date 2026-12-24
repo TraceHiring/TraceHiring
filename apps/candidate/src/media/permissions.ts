@@ -20,11 +20,13 @@ export type MediaResult = { ok: true; stream: MediaStream } | { ok: false; reaso
 export const stopStream = (stream: MediaStream | null): void => {
   if (stream === null) return;
   open.delete(stream);
+  if (over) return;
   for (const track of stream.getTracks()) track.stop();
 };
 
+let over = false;
 onConsentDropped(() => {
-  for (const stream of open) stopStream(stream);
+  over = true;
 });
 onCameraSwitchedOff(() => {
   for (const stream of open) if (stream.getVideoTracks().length > 0) stopStream(stream);
