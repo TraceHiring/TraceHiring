@@ -66,13 +66,16 @@ export interface VoiceItemProps {
   disabled: boolean;
   /** Absent: nobody is asking to withdraw. */
   withdrawal?: Withdrawal;
+  /** The candidate takes an unconfirmed withdrawal back and goes on with the test. */
+  onGoOn?: (() => void) | undefined;
 }
 
 /**
- * Whether the candidate is about to withdraw (M3B-REV-3). `open`: the dialog is in front of the question. `sent`: "Withdraw" was
- * pressed, and nobody has confirmed it or said no. In both no microphone opens by itself.
+ * Whether the candidate is about to withdraw (M3B-REV-3). `open`: the dialog is in front of the question. `sending`: "Withdraw" was
+ * pressed, and its answer is awaited. `sent`: nobody has confirmed it or said no. In all three no microphone opens by itself; from the
+ * press on none opens at all, until the withdrawal is refused or taken back (SR-M-1).
  */
-export type Withdrawal = 'none' | 'open' | 'sent';
+export type Withdrawal = 'none' | 'open' | 'sending' | 'sent';
 
 type Phase = { kind: 'prep' } | { kind: 'practised' } | RecordingPhase;
 
@@ -121,13 +124,15 @@ export function VoiceItem(props: VoiceItemProps) {
 
   // The screen goes away: the microphone goes off. A recording that is ending already hands over its end.
   useEffect(() => () => recording.current?.drop(), []);
-  // Whoever withdraws is not recorded any longer. What was said until then stays, should the withdrawal not come about.
+  // Whoever withdraws is not recorded any longer, at every press: nobody may have confirmed an earlier one. What was said until then
+  // stays, should the withdrawal not come about.
   useEffect(() => {
-    if (withdrawal === 'sent') void recording.current?.end('stop');
+    if (withdrawal === 'sending') void recording.current?.end('stop');
   }, [withdrawal]);
 
+  const isWithdrawing = withdrawal === 'sending' || withdrawal === 'sent';
   const start = () => {
-    if (disabled) return;
+    if (disabled || isWithdrawing) return;
     setAsksToSkip(false);
     if (record === null) return setPhase({ kind: 'practised' });
     recording.current = record((next) => {
@@ -256,13 +261,20 @@ export function VoiceItem(props: VoiceItemProps) {
           {t('voice.prep.left', { left: countdown(left) })}
         </p>
         <p className={ui.muted}>
-          {t(withdrawal === 'sent' ? 'voice.prep.held' : 'voice.prep.about', { max })}
+          {isWithdrawing ? t('voice.prep.held') : t('voice.prep.about', { max })}
         </p>
         {record === null ? <p className={ui.muted}>{t('voice.practice.note')}</p> : null}
         <div className={ui.actions}>
-          <button type="button" className={ui.button} disabled={disabled} onClick={start}>
-            {t('voice.prep.ready')}
-          </button>
+          {isWithdrawing ? null : (
+            <button type="button" className={ui.button} disabled={disabled} onClick={start}>
+              {t('voice.prep.ready')}
+            </button>
+          )}
+          {withdrawal === 'sent' && props.onGoOn !== undefined ? (
+            <button type="button" className={ui.secondary} onClick={props.onGoOn}>
+              {t('voice.prep.goOn')}
+            </button>
+          ) : null}
         </div>
         {skipping}
       </>

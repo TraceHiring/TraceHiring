@@ -10,6 +10,7 @@ import { readDb } from '../support/db.js';
 import { env, sleep } from '../support/http.js';
 import { M3A_COPY, M3aRun } from '../support/m3a.js';
 import { publishSpoken, type SpokenShape } from '../support/m3b.js';
+import { dialogOf, SCREEN_COPY } from '../support/m3b-screens.js';
 import {
   beginRecording,
   expectAllTracksOff,
@@ -178,7 +179,45 @@ test('a withdrawal and another device turn the microphone off in the middle of a
         expect((await cameraRecord(other)).calls).toHaveLength(0);
       });
     });
-  await Promise.all([withdraws(), takenOver()]);
+  // SR-M-1: from the first press on nothing records, whether or not anybody confirms it, until the candidate goes on by a button.
+  const nobodyAnswers = () =>
+    onDevice(browser, async (page) => {
+      const invitation = await run.invite(`no-answer-${RUN}`);
+      const ui = await run.candidate(page);
+      page.on('dialog', (dialog) => void dialog.accept());
+      await page.route(/\/v1\/session\/withdraw$/, (route) => route.abort('connectionfailed'));
+      await run.enter(ui, invitation);
+      const press = async () => {
+        await dialogOf(page).getByLabel(SCREEN_COPY.understood).check();
+        await dialogOf(page).getByRole('button', { name: SCREEN_COPY.confirm }).click();
+        await expectAllTracksOff(page);
+        await expect(dialogOf(page).getByText(SCREEN_COPY.unconfirmed)).toBeVisible();
+        await dialogOf(page).getByRole('button', { name: SCREEN_COPY.close, exact: true }).click();
+      };
+      /** For longer than the time to prepare: no microphone is asked for and none is on. */
+      const nothingRecords = async () => {
+        const before = (await cameraRecord(page)).calls.length;
+        await sleep((SHAPE.prepSeconds + 5) * 1_000);
+        expect((await cameraRecord(page)).calls).toHaveLength(before);
+        await expectAllTracksOff(page);
+        await expect(ui.button(VOICE_COPY.ready)).toHaveCount(0);
+      };
+      await expect(ui.button(VOICE_COPY.ready)).toBeVisible();
+      await ui.button(SCREEN_COPY.help).click();
+      await ui.button(SCREEN_COPY.withdrawOpen).click();
+      await press();
+      await nothingRecords();
+      await page.reload();
+      await expect(page.getByText(SCREEN_COPY.unconfirmedLine).first()).toBeVisible();
+      await nothingRecords();
+      // The candidate goes on, and withdraws once more in the middle of the recording.
+      await ui.button('Go on with the test').click();
+      await beginRecording(ui);
+      await recordUntil(ui, 3);
+      await ui.button(SCREEN_COPY.checkAgain).click();
+      await press();
+    });
+  await Promise.all([withdraws(), takenOver(), nobodyAnswers()]);
 });
 
 test('who comes back is asked for a device only after the edge has said that the consent is there', async ({

@@ -37,7 +37,7 @@ export function ItemImages({ api, sessionToken, media, lang }: Props) {
       void loadItemImage(api, sessionToken, hash, { alive: () => alive.current }).then((res) => {
         if (!alive.current) return;
         setLoaded((l) => ({ ...l, [hash]: res }));
-        if (res.kind !== 'failed') return;
+        if (res.kind !== 'failed' || res.refused === true) return;
         clearTimeout(timers.current.get(hash)); // one at a time
         timers.current.set(
           hash,

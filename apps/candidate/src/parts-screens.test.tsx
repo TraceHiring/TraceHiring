@@ -807,12 +807,54 @@ describe('a link that arrives after a part has failed', () => {
     await waitFor(() => c.querySelector('#question'), 'the test');
     await act(async () => answered.resolve(undefined));
     await settle(50);
+    expect(asksToStay()).toBe(false); // recovery has them at the edge
     expect(reload_).not.toHaveBeenCalled();
     expect(c.querySelector('#question')).not.toBeNull();
     // "Try again" had them too: whichever way was first, they are at the edge, and nobody is told of a loss.
     const carried = net.calls.filter((k) => (k.body as { origin?: object } | undefined)?.origin);
     expect(JSON.stringify(carried.map((k) => k.body))).toContain('the last words');
     expect(lostOf(SESSION_TOKEN)).toBe(0);
+  });
+
+  // SR-L-1: the page stays, and they are still only here.
+  it('and while the test is still on its way back, the browser asks again before the page goes', async () => {
+    const answered = deferred<Response>();
+    const again = deferred<undefined>();
+    let holds = false;
+    let attaches = 0;
+    const { c, mend } = await breaks('off', {
+      'POST /v1/session/attach': () => {
+        attaches += 1;
+        const next = () => json(200, { view: { ...viewAt(Date.now()), streamId: STREAM_ID_2 } });
+        return attaches === 1 ? json(200, { view: viewAt(Date.now()) }) : again.promise.then(next);
+      },
+      'POST /v1/session/events': (req) => {
+        const { events } = req.body as { events: { seq: number }[] };
+        if (holds) return answered.promise;
+        return json(200, {
+          ...{ ackSeq: events.at(-1)?.seq ?? 0, ...ackFields(), state: 'in_progress' },
+          ...{ serverNow: new Date().toISOString(), deadlineAt: viewAt(Date.now()).deadlineAt },
+        });
+      },
+    });
+    holds = true;
+    saveSession({
+      ...{ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) },
+      linkHash: await linkHashOf(LINK_TOKEN),
+    });
+    vi.spyOn(location, 'reload').mockImplementation(() => undefined);
+    history.replaceState(null, '', `/i#${LINK_TOKEN}`);
+    await act(async () => void window.dispatchEvent(new Event('hashchange')));
+    await settle(20);
+    mend();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => attaches === 2, 'the second attach');
+    await act(async () => answered.resolve(json(503, { error: 'unavailable' })));
+    await waitFor(() => asksToStay(), 'the warning');
+    holds = false;
+    await act(async () => again.resolve(undefined));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    await waitFor(() => !asksToStay(), 'nothing to lose any more');
   });
 
   it('not while "Try again" opens the test anew, whatever else is broken', async () => {

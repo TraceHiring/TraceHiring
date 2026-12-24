@@ -13,10 +13,11 @@ export const voiceCopy = defineCopy({
   },
   /** Instead of `about` once the candidate asked to withdraw and nobody has confirmed it (M3B-REV-3). */
   'voice.prep.held': {
-    en: 'The recording does not start by itself now, because you asked to withdraw. If you still want to answer, press “I’m ready”. You can speak for up to {max}.',
-    hi: 'रिकॉर्डिंग अब अपने आप शुरू नहीं होगी, क्योंकि आपने सहमति वापस लेने का अनुरोध भेजा है। अगर आप फिर भी उत्तर देना चाहते हैं, तो “मैं तैयार हूँ” दबाएँ। आप {max} तक बोल सकते हैं।',
+    en: 'You asked to withdraw, and this is not confirmed yet. Nothing is recorded now. If you want to go on with the test instead, press “Go on with the test”.',
+    hi: 'आपने सहमति वापस लेने का अनुरोध भेजा है, और उसकी पुष्टि अभी नहीं हुई है। अभी कुछ भी रिकॉर्ड नहीं हो रहा है। अगर आप इसके बजाय टेस्ट जारी रखना चाहते हैं, तो “टेस्ट जारी रखें” दबाएँ।',
     review: 'pending',
   },
+  'voice.prep.goOn': { en: 'Go on with the test', hi: 'टेस्ट जारी रखें', review: 'pending' },
   'voice.prep.ready': { en: 'I’m ready', hi: 'मैं तैयार हूँ', review: 'pending' },
   'voice.opening': {
     en: 'Waiting for the microphone. If your browser asks, allow it.',

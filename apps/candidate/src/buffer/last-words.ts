@@ -16,12 +16,12 @@ export interface LastStream {
 /** A link that was opened has to lead on: after this long the rest counts as lost. */
 export const LAST_WORDS_MS = 5_000;
 
-/** Sends it on its own stream, which nothing has replaced yet. Answers how many answer edits the edge does not have. */
+/** Sends it on its own stream, which nothing has replaced yet. Answers how many answer edits the edge refused, and how many are left. */
 export const sendLastWords = async (
   api: Pick<CandidateApi, 'events'>,
   sessionToken: string,
   stream: LastStream,
-): Promise<number> => {
+): Promise<{ refused: number; left(): number }> => {
   const { streamId } = stream;
   const left = () => stream.tail().events;
   let refused = 0;
@@ -47,5 +47,5 @@ export const sendLastWords = async (
     }
   };
   await Promise.race([send(), sleepMs(LAST_WORDS_MS)]);
-  return refused + left().filter(isEdit).length;
+  return { refused, left: () => left().filter(isEdit).length };
 };

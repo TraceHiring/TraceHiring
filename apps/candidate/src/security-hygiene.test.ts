@@ -180,7 +180,7 @@ describe(`${APP} buffer key (M3a A-12, AT-M3a-31)`, () => {
       ),
     ).toEqual([]);
     expect(read('src', 'session-store.ts')).toMatch(
-      /JSON\.stringify\(\{ sessionToken, streamId, view, linkHash, lost \}\)/,
+      /JSON\.stringify\(\{ sessionToken, streamId, view, linkHash, lost, noRecording \}\)/,
     );
   });
 

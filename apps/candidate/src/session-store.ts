@@ -28,6 +28,8 @@ export interface StoredSession {
   linkHash?: string | undefined;
   /** Answer edits lost since the candidate last confirmed a submit; absent when there are none. */
   lost?: number | undefined;
+  /** No microphone opens in this session until the candidate says that they go on with the test (SR-M-1). */
+  noRecording?: true | undefined;
 }
 
 const JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -98,8 +100,8 @@ export const watchSeen = (): (() => void) => {
  */
 export const saveSession = (session: StoredSession): void => {
   try {
-    // Its own five fields only: a caller's object may hold more (M3a: a buffer key never comes here, A-12).
-    const { sessionToken, streamId, linkHash, lost } = session;
+    // Its own six fields only: a caller's object may hold more (M3a: a buffer key never comes here, A-12).
+    const { sessionToken, streamId, linkHash, lost, noRecording } = session;
     // Nor the candidate's notes, accommodation or contact (M3b B-10, W0-19): a reload reads them from the edge.
     const view: AnyView = {
       ...session.view,
@@ -108,7 +110,7 @@ export const saveSession = (session: StoredSession): void => {
       accommodationFlags: undefined,
       support: undefined,
     };
-    const kept = JSON.stringify({ sessionToken, streamId, view, linkHash, lost });
+    const kept = JSON.stringify({ sessionToken, streamId, view, linkHash, lost, noRecording });
     storage()?.setItem(SESSION_KEY, kept);
     markSeen();
   } catch {
@@ -122,7 +124,10 @@ export const loadSession = (): StoredSession | null => {
     if (raw === null || raw === undefined) return null;
     const value = JSON.parse(raw) as unknown;
     if (typeof value !== 'object' || value === null) return null;
-    const { sessionToken, streamId, view, linkHash, lost } = value as Record<string, unknown>;
+    const { sessionToken, streamId, view, linkHash, lost, noRecording } = value as Record<
+      string,
+      unknown
+    >;
     if (typeof sessionToken !== 'string' || sessionToken.length > 2048 || !JWS.test(sessionToken))
       return null;
     if (typeof streamId !== 'string' || !isAnyView(view)) return null;
@@ -133,6 +138,7 @@ export const loadSession = (): StoredSession | null => {
       view,
       ...(known ? { linkHash } : {}),
       ...(typeof lost === 'number' && Number.isSafeInteger(lost) && lost > 0 ? { lost } : {}),
+      ...(noRecording === true ? { noRecording } : {}),
     };
   } catch {
     return null;
@@ -164,6 +170,18 @@ export const clearLost = (sessionToken: string): void => {
   const stored = loadSession();
   if (stored?.sessionToken !== sessionToken || stored.lost === undefined) return;
   saveSession({ ...stored, lost: undefined });
+};
+
+/** Whether this session's recordings are barred, also after a reload (SR-M-1; App.tsx says when). */
+export const recordingIsBarred = (sessionToken: string): boolean => {
+  const stored = loadSession();
+  return stored?.sessionToken === sessionToken && stored.noRecording === true;
+};
+
+export const barRecording = (sessionToken: string, bars: boolean): void => {
+  const stored = loadSession();
+  if (stored?.sessionToken !== sessionToken || (stored.noRecording === true) === bars) return;
+  saveSession({ ...stored, noRecording: bars ? true : undefined });
 };
 
 /** The language chosen in this tab (M3b B-5). It says nothing about a session, so it outlives one. */

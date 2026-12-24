@@ -24,7 +24,7 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-18 | Accepted by supervisor 2, summary section 5; owner M8 | |
 | M3B-REV-19 | Done: summary section 8 | this commit |
 | M3B-REV-20 | Fixed | `757cc0dc` |
-| M3B-REV-21 | Fixed: the session of the tab stays whatever its stamp is ahead; after 6 h it goes | `04536ab8` |
+| M3B-REV-21 | Fixed: the session of the tab stays whatever its stamp is ahead. It goes 6 h after that stamp by the clock of the device, so with a clock that was a day fast after about 30 h; it is sealed and shown to nobody | `04536ab8` |
 | M3B-REV-22, LAST-2 | Fixed | `911fbbd3` |
 | M3B-REV-23 | Fixed, on the status page too | `ad7e78c2` |
 | LAST-3 | Fixed | `11aa04c4` |
@@ -65,6 +65,12 @@ its fake clock ran out while the code of the parts loaded in real time. It loads
 **Database** (fresh Opus reviewer, on `f374852d`): PASS WITH FINDINGS, four Lows. A pending request on a closed drive still brought a reminder (fixed, `20261224140000`); the end of a
 link before a send, and a card below the cutoff, had no case (added); the row of REV-14 above did not name the time (corrected). It dropped 19 constraints one by one: each made its case fail.
 
-## What no second pair of eyes has seen yet
-Everything after `d1c848e9`: `d0846c6b`, REV-3 to REV-7, 12 to 16, 24, the leftovers and the browser-test changes. A fresh spec and security review, and a database
-review of the four migrations `20261224100000` to `20261224130000`, belong to step 5 of the supervisor's order.
+**Spec** (fresh Opus reviewer, on `f374852d`): PASS WITH FINDINGS, one Medium, six Lows.
+
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| SR-M-1 | **Medium.** After a withdrawal that nobody confirmed, a recording begun with "I'm ready" was not ended by the next press on "Withdraw" | Fixed as a rule (supervisor 2): from the first press on nothing records until the withdrawal is refused or taken back, also after a reload; spec FIX-3; `m3b-consent-gate.spec.ts` reads the tracks |
+| SR-L-1 | A link opened beside "Try again" took the warning away while words were still only in memory; edits refused on that way were not counted | Fixed |
+| SR-L-2 | The pictures of a question that is no longer on the page were asked for without end, and so were refused ones | Fixed |
+| SR-L-3 to L-5 | Sentences in these notes, the summary and the handoff that said more, or less, than holds | Corrected |
+| SR-L-6 | No browser had run the last commits yet | See the runs of the final commit |

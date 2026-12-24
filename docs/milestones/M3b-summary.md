@@ -67,7 +67,7 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 
 A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible for it on that line. The rest of B and C is the wait until the page tries again after the outage. Run 51414578513, `test-results/m3b-voice-upload.json` in its artifact.
 
-**Shown to fail when the rule is broken:** every fix of section 6 in unit tests. **Not yet, in a browser:** consent gate, allow-list, withdrawal, status page, axe and keyboard. Patches that break one rule each are in `docs/progress/m3b-undo/` (written, not run; none for consent gate and allow-list).
+**Shown to fail when the rule is broken:** every fix of section 6 in unit tests, and in a browser 22 of 23 broken rules (consent gate, allow-list, withdrawal, status page, axe, keyboard; the REVIEW chat, runs in `docs/progress/m3b-fix-round.md`, row REV-9). The last one is a second guard behind the screens, which unit tests notice.
 
 ## 5. Deferred gates
 
@@ -125,8 +125,8 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | C-21 | Critical-module coverage list | Section 3: done but for triggers, grants and the last TypeScript run |
 | C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01 `m3b-voice-gate.spec.ts`, green on Linux (51507089319), section 4 |
 | C-57, C-58, C-59, C-60, C-61 | Consent gate; withdrawal; axe and keyboard; rule 8 allow-list; practice, status page, reload during a late upload | AT-M3b-02, 04, 06, 07, 25, 10, 20, 31, 37, green on Linux (51414578513) |
-| C-63 | Wave 0 code that no reviewer saw (`a1f8923`, and `8c49334` to `072fc40`) | For the M3b REVIEW, **open** |
-| C-94 | W3-LOW-1 | **open** |
+| C-63 | Wave 0 code that no reviewer saw (`a1f8923`, and `8c49334` to `072fc40`) | Read and closed by the M3b REVIEW |
+| C-94 | W3-LOW-1 | Accepted for the beta, section 5 |
 | M1-32 | The notice lists exactly what the test's settings record | AT-M3b-12 (`packages/shared/src/notice-v2.test.ts`, `notice.test.ts` of the candidate gateway), in verify |
 
 ## 7. Autopilot decisions
@@ -160,9 +160,6 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | --- | --- |
 | The mailbox `support@tracehiring.tech`; the line stays hidden until it is confirmed | Founder |
 | No real candidate on a test pinned to notice version 1: publish such tests again | M8 condition |
-| W3-LOW-1: the edge's list of recordings names a place, not whose recording it is | Lead, FIX round |
-| The bar with the time does not stay in view on a long question, although spec 4.6 speaks of a sticky one; `m3b-keyboard.spec.ts` would notice a focus behind it | Lead, FIX round |
-| CONF-1, CONF-2 and LAST-1 to LAST-4, Low (`docs/progress/m3b-build6-review-findings.md`) | Lead, FIX round |
 | `withdrawal.unrecorded` and `session.voice_lost` are only log lines of the edge today: nobody is alerted. An alert on each, on `extra_time.reminder_not_sent` and on many codes for one invitation, and the runbook of the first (W1-22, LAST-2) | M8 |
 | A resend that can answer 503 after it was done (W2R-SEC-4) | M6 |
 | Deletion by the R2 prefix of a session; the stage label of a late withdrawal (RE-DB-3) | M7 |

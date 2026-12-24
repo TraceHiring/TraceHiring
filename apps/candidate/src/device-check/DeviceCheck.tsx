@@ -44,6 +44,7 @@ export interface DeviceCheckProps {
   onDone(summary: DeviceCheckSummary): void;
   /** No practice answer is recorded behind the withdrawal dialog (M3B-REV-3). */
   withdrawal?: Withdrawal;
+  onGoOn?: (() => void) | undefined;
 }
 
 type Camera = 'waiting' | 'checking' | 'on' | 'off' | 'denied' | 'missing';
@@ -70,6 +71,7 @@ export default function DeviceCheck({
   netcheck,
   onDone,
   withdrawal = 'none',
+  onGoOn,
 }: DeviceCheckProps) {
   const t = useCopy(deviceCheckCopy);
   const common = useCopy(commonCopy);
@@ -269,6 +271,7 @@ export default function DeviceCheck({
                 open={practising}
                 disabled={soundCheckRuns}
                 withdrawal={withdrawal}
+                onGoOn={onGoOn}
                 onOpen={setPractising}
               />
             ) : null}
@@ -416,12 +419,14 @@ function PracticeAnswer({
   open,
   disabled,
   withdrawal,
+  onGoOn,
   onOpen,
 }: {
   record: StartRecording;
   open: boolean;
   disabled: boolean;
   withdrawal: Withdrawal;
+  onGoOn: (() => void) | undefined;
   onOpen(open: boolean): void;
 }) {
   const t = useCopy(deviceCheckCopy);
@@ -463,6 +468,7 @@ function PracticeAnswer({
             onSkip={null}
             disabled={false}
             withdrawal={withdrawal}
+            onGoOn={onGoOn}
           />
         </div>
       ) : (

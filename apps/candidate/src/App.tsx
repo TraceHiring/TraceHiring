@@ -72,9 +72,11 @@ import { keepLoading, loadAll, partsOfATest } from './parts';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import {
   addLost,
+  barRecording,
   clearSession,
   loadSession,
   lostOf,
+  recordingIsBarred,
   saveSession,
   updateSession,
   watchSeen,
@@ -149,16 +151,17 @@ const onDamagedIn = (step: Step): OnDamaged | null => {
 /** What a link that arrives during a test has to know of it. */
 interface RunningTest {
   /**
-   * Brings what is only in the memory of the page to the edge. The answer counts what could not be brought, for the next page to
-   * tell: only for a page that goes, because "Try again" may still carry it.
+   * Brings what is only in the memory of the page to the edge. What it could not bring is told by the next page (`goes`), or is still
+   * here, because "Try again" may carry it (`stays`). What the edge refused is counted in both.
    */
-  saveWords(): Promise<() => void>;
+  saveWords(): Promise<{ goes(): void; stays(): void }>;
 }
 
 type SendWithdrawal = () => Promise<ApiResult<WithdrawRes>>;
 
 const NOTHING: VoiceUpload = { kind: 'none' };
 const NOTHING_TO_SEND = () => NOTHING;
+const NO_WORDS = { goes: () => undefined, stays: () => undefined };
 const NEVER = () => () => undefined;
 const NO_PRACTICE = async () => null;
 
@@ -222,11 +225,12 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     if (isHurt()) {
       taken.current += 1;
       const mine = taken.current;
-      const countLost = await inTest?.saveWords();
+      const words = await inTest?.saveWords();
+      // A newer link has taken over, or the candidate has brought the test back meanwhile.
+      if (taken.current !== mine || !isHurt()) words?.stays();
       if (taken.current !== mine) return;
-      // The candidate may have brought the test back meanwhile.
       if (isHurt()) {
-        countLost?.();
+        words?.goes();
         if (loadAnewWith(linkToken)) return;
       }
     }
@@ -365,12 +369,21 @@ function Flow({
   useLeaveWarning(holdsWords && mayBring);
   const saveWords = useCallback(async () => {
     const last = lastStream.current;
-    if (api === null || last === null || last.onDevice) return () => undefined;
+    if (api === null || last === null || last.onDevice) return NO_WORDS;
     flushSync(() => setHoldsWords(false)); // the page is about to go by itself, and nobody is to be asked then
-    const lost = await sendLastWords(api, last.sessionToken, last.stream);
-    return () => {
-      lastStream.current = null; // told once
+    const { refused, left } = await sendLastWords(api, last.sessionToken, last.stream);
+    const count = (lost: number) => {
       if (lost > 0) addLost(last.sessionToken, lost);
+    };
+    return {
+      goes() {
+        lastStream.current = null; // told once
+        count(refused + left());
+      },
+      stays() {
+        count(refused);
+        if (lastStream.current === last) setHoldsWords(left() > 0);
+      },
     };
   }, [api]);
   const testIsHere = step.name === 'test';
@@ -935,11 +948,32 @@ function Flow({
     dialogNow.current = dialogOpen;
   }, [dialogOpen]);
   /** What the voice questions have to know of it: a request that nobody confirmed counts like one that is under way (M3B-REV-3). */
-  const withdrawal: Withdrawal =
-    withdrawing === step || unsure?.step === step ? 'sent' : dialogOpen ? 'open' : 'none';
+  /**
+   * From the first press on "Withdraw" nothing records, on any step and after a reload, until the withdrawal is refused or the
+   * candidate takes it back (SR-M-1). The line about it stays: the request may stand at the edge.
+   */
+  const [holds, setHolds] = useState(false);
+  const goOn = useCallback(() => setHolds(false), []);
+  const [stepBefore, setStepBefore] = useState(step);
+  if (stepBefore !== step) {
+    setStepBefore(step);
+    if (step.name === 'test' && recordingIsBarred(step.sessionToken)) {
+      setHolds(true);
+      setUnsure({ step, times: 1 });
+    }
+  }
+  useEffect(() => {
+    if (step.name === 'test') barRecording(step.sessionToken, holds);
+  }, [step, holds]);
+  const withdrawal = ((): Withdrawal => {
+    if (withdrawing === step) return 'sending';
+    if (holds) return 'sent';
+    return dialogOpen ? 'open' : 'none';
+  })();
   /** One request, from the dialog only (B-27). */
   const withdraw = async (send: SendWithdrawal): Promise<WithdrawOutcome> => {
     setWithdrawing(step);
+    setHolds(true);
     const res = await send();
     const outcome: WithdrawOutcome = res.ok ? { kind: 'done' } : withdrawOutcome(res);
     if (!alive.current) {
@@ -951,6 +985,9 @@ function Flow({
     // Nobody hears any other answer when the dialog has gone meanwhile.
     else if (outcome.kind === 'unconfirmed' || !dialogNow.current)
       setUnsure((u) => ({ step, times: (u?.times ?? 0) + 1 }));
+    // Nothing was withdrawn, and the candidate reads it. After an earlier press that nobody confirmed this says nothing about that one.
+    const isRefused = outcome.kind === 'wait' || outcome.kind === 'running';
+    if (isRefused && !holds && dialogNow.current) setHolds(false);
     setWithdrawing(null);
     return outcome;
   };
@@ -1098,6 +1135,7 @@ function Flow({
                 voices={voices}
                 helpOpen={helpOpen}
                 withdrawal={withdrawal}
+                onGoOn={goOn}
                 onStream={(stream) => {
                   lastStream.current = { sessionToken: step.sessionToken, stream, onDevice: false };
                 }}
@@ -1147,6 +1185,7 @@ function Flow({
                 netcheck={netcheck}
                 onDone={deviceChecked}
                 withdrawal={withdrawal}
+                onGoOn={goOn}
               />
             )}
           </PartOf>
@@ -1238,6 +1277,7 @@ function Flow({
             <WithdrawDialog
               send={() => withdraw(sendWithdrawal)}
               onClose={closeDialog}
+              onCancel={goOn}
               onNewCode={toWithdrawByCode}
             />
           )}

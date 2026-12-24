@@ -128,6 +128,7 @@ describe('loadItemImage (R5-68 c)', () => {
     const { sleep, waits } = sleeps();
     expect(await loadItemImage({ media }, SESSION_TOKEN, hash, { sleep })).toEqual({
       kind: 'failed',
+      refused: true, // nor does the page ask again by itself
     });
     expect(media).toHaveBeenCalledTimes(1);
     expect(waits).toEqual([]);

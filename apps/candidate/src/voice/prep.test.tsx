@@ -234,19 +234,31 @@ describe('the time to prepare', () => {
   });
 
   it.each(['en', 'hi'] as const)(
-    'nor once a withdrawal was sent that nobody has confirmed: only by the button, and it says so in %s (M3B-REV-3)',
+    'nor once a withdrawal was sent, by no button, until it is taken back: it says so in %s (M3B-REV-3, SR-M-1)',
     async (language) => {
       await show({}, language);
       await tick(20_000);
       expect(c().textContent).not.toContain(voiceCopy['voice.prep.held'][language].slice(0, 20));
       await change({ withdrawal: 'open' });
-      await change({ withdrawal: 'sent' });
+      await change({ withdrawal: 'sending' });
       await tick(60_000);
       expect(mic.getUserMedia).not.toHaveBeenCalled();
-      expect(c().textContent).toContain(
-        voiceCopy['voice.prep.held'][language].replace('{max}', '1:30'),
-      );
-      await click(buttonByText(c(), voiceCopy['voice.prep.ready'][language]) as HTMLElement);
+      expect(c().textContent).toContain(voiceCopy['voice.prep.held'][language]);
+      const button = (key: 'voice.prep.ready' | 'voice.prep.goOn') =>
+        buttonByText(c(), voiceCopy[key][language]);
+      expect([button('voice.prep.ready'), button('voice.prep.goOn')]).toEqual([
+        undefined,
+        undefined,
+      ]);
+      const goesOn = vi.fn();
+      await change({ withdrawal: 'sent', onGoOn: goesOn });
+      await tick(60_000);
+      expect(button('voice.prep.ready')).toBeUndefined();
+      await click(button('voice.prep.goOn') as HTMLElement);
+      expect(goesOn).toHaveBeenCalledTimes(1);
+      expect(mic.getUserMedia).not.toHaveBeenCalled();
+      await change({ withdrawal: 'none' });
+      await click(button('voice.prep.ready') as HTMLElement);
       await tick();
       expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
     },
@@ -300,7 +312,7 @@ describe('the recording', () => {
     await change({ withdrawal: 'open' });
     await tick(5_000);
     expect(clock()).toBe('Recording, 0:15 of 1:30');
-    await change({ withdrawal: 'sent' });
+    await change({ withdrawal: 'sending' });
     expect(mic.tracks.every((t) => t.readyState === 'ended')).toBe(true);
     expect(results).toMatchObject([{ endedBy: 'stop', durationMs: 15_000 }]);
   });

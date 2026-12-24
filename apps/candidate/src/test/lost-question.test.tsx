@@ -161,3 +161,32 @@ it('a picture that was lost comes by itself too, and never twice at a time', asy
   await screen.tick(60 * SEC); // it is on its way: nothing else asks for it
   expect(media.mock.calls.length).toBe(tries + 1);
 });
+
+it('nobody asks for the picture of a question that is not on the page any more, nor for one that was refused', async () => {
+  const shown = 'a'.repeat(64);
+  const hidden = 'b'.repeat(64);
+  const refused = 'c'.repeat(64);
+  const media = vi.fn(async (_token: string, hash: string) =>
+    hash === refused ? refusal('closed', 410) : refusal('network', 0),
+  );
+  const pictured = (position: number, ...hashes: string[]) =>
+    ({
+      ...mcqItemV2(position),
+      media: hashes.map((hash) => ({ hash, alt: hash.slice(0, 3) })),
+    }) as never;
+  screen.items.set(1, pictured(1, hidden));
+  screen.items.set(2, pictured(2, shown, refused));
+  screen.media = media as never;
+  const section = mcqSection({ position: 1, navigation: 'free' });
+  await screen.open(viewV3At(Date.now(), { sections: [section] }));
+  await screen.press(said('test.next'));
+  await screen.press(said('test.previous')); // both are loaded, and their pictures under way
+  await screen.press(said('test.next'));
+  await screen.tick(10 * SEC);
+  const asks = (hash: string) => media.mock.calls.filter((call) => call[1] === hash).length;
+  const [before, once] = [asks(hidden), asks(refused)];
+  await screen.tick(60 * SEC);
+  expect(asks(shown)).toBeGreaterThan(5);
+  expect(asks(hidden)).toBe(before);
+  expect(asks(refused)).toBe(once);
+});

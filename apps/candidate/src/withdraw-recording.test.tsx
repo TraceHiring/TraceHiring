@@ -4,6 +4,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
+import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import {
@@ -55,26 +56,8 @@ afterEach(async () => {
 
 const view = () => viewV3At(Date.now(), { sections: [voiceSection({ position: 1 })] });
 
-/** The app at a spoken question whose time to prepare is over; no withdrawal is ever confirmed. */
-const atTheQuestion = async () => {
-  saveSession({
-    ...{ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: view() },
-    linkHash: await linkHashOf(LINK_TOKEN),
-  });
-  const servedAt = new Date(Date.now() - 60_000).toISOString();
-  const net = mockFetch({
-    'POST /v1/session/attach': () => json(200, { view: view(), bufferKey: BUFFER_KEY }),
-    'GET /v1/session/items/:pos': () => json(200, voiceItem(1, { servedAt })),
-    'POST /v1/session/withdraw': () => json(503, { error: 'unavailable' }),
-    'POST /v1/session/events': (req) => {
-      const { events } = req.body as { events: ClientEventV3[] };
-      return json(200, {
-        ...{ ackSeq: events.at(-1)?.seq, ...ackFields(STREAM_ID), state: 'in_progress' },
-        serverNow: new Date().toISOString(),
-        deadlineAt: new Date(Date.now() + 1_000_000).toISOString(),
-      });
-    },
-  });
+/** The app as this tab opens it, with the session that it has stored. */
+const reopened = async () => {
   app = await mount(
     <App
       boot={{
@@ -86,6 +69,32 @@ const atTheQuestion = async () => {
   );
   const c = app.container;
   await waitFor(() => c.querySelector('[data-testid="voice-item"]'), 'the question', 10_000);
+  return c;
+};
+
+/** The app at a spoken question whose time to prepare is over; no withdrawal is ever confirmed. */
+const atTheQuestion = async (
+  withdraws: () => Response = () => json(503, { error: 'unavailable' }),
+) => {
+  saveSession({
+    ...{ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: view() },
+    linkHash: await linkHashOf(LINK_TOKEN),
+  });
+  const servedAt = new Date(Date.now() - 60_000).toISOString();
+  const net = mockFetch({
+    'POST /v1/session/attach': () => json(200, { view: view(), bufferKey: BUFFER_KEY }),
+    'GET /v1/session/items/:pos': () => json(200, voiceItem(1, { servedAt })),
+    'POST /v1/session/withdraw': withdraws,
+    'POST /v1/session/events': (req) => {
+      const { events } = req.body as { events: ClientEventV3[] };
+      return json(200, {
+        ...{ ackSeq: events.at(-1)?.seq, ...ackFields(STREAM_ID), state: 'in_progress' },
+        serverNow: new Date().toISOString(),
+        deadlineAt: new Date(Date.now() + 1_000_000).toISOString(),
+      });
+    },
+  });
+  const c = await reopened();
   await click(await waitForButton(c, commonCopy['common.help'].en));
   await click(await waitForButton(c, helpCopy['withdraw.open'].en));
   const dialog = await waitFor(() => c.querySelector('dialog'), 'the dialog');
@@ -107,9 +116,99 @@ it('in the test: not while the dialog is open, not after "Withdraw" without an a
   await click(await waitForButton(dialog, commonCopy['common.close'].en));
   await waitFor(() => c.querySelector('dialog') === null, 'the test again');
   await settle(LEAD_IN_MS + 1_000);
-  expect(c.textContent).toContain(voiceCopy['voice.prep.held'].en.slice(0, 40));
+  expect(c.textContent).toContain(voiceCopy['voice.prep.held'].en);
   expect(mic.getUserMedia).not.toHaveBeenCalled();
   expect(net.paths().filter((p) => p.includes('/voice/'))).toEqual([]);
+}, 60_000);
+
+// SR-M-1. The rule: from the first press on "Withdraw" nothing records, by any button and after a reload, until the withdrawal is refused
+// or the candidate takes it back.
+const live = () => mic.tracks.filter((track) => track.readyState === 'live').length;
+const pressWithdraw = async (d: HTMLElement) => {
+  await click(d.querySelector('input') as HTMLElement);
+  await click(await waitForButton(d, helpCopy['withdraw.confirm'].en));
+};
+const unconfirmed = async (d: HTMLElement) => {
+  await pressWithdraw(d);
+  await waitFor(() => d.textContent?.includes(helpCopy['withdraw.unconfirmed'].en), 'no answer');
+  await click(await waitForButton(d, commonCopy['common.close'].en));
+};
+const askAgain = async (c: HTMLElement) => {
+  await click(await waitForButton(c, commonCopy['common.unconfirmed.check'].en));
+  return waitFor(() => c.querySelector('dialog'), 'the dialog');
+};
+const nothingRecords = async (c: HTMLElement) => {
+  await waitFor(() => live() === 0, 'the microphone off');
+  const calls = mic.getUserMedia.mock.calls.length;
+  await settle(LEAD_IN_MS + 1_000);
+  expect(mic.getUserMedia.mock.calls.length).toBe(calls);
+  expect(buttonByText(c, voiceCopy['voice.prep.ready'].en)).toBeUndefined();
+  expect(c.textContent).toContain(voiceCopy['voice.prep.held'].en);
+};
+
+it('in the test: a withdrawal that nobody confirmed ends the recording, and none can begin until it is taken back', async () => {
+  const { c, dialog } = await atTheQuestion();
+  await unconfirmed(dialog);
+  await nothingRecords(c);
+  // Taken back by the button at the question: the lead-in, then the recording.
+  await click(await waitForButton(c, voiceCopy['voice.prep.goOn'].en));
+  await waitForButton(c, voiceCopy['voice.prep.ready'].en);
+  await click(await waitForButton(c, voiceCopy['voice.prep.ready'].en));
+  await waitFor(() => live() === 1, 'the microphone');
+  // The page still says that nobody confirmed it: it may stand at the edge.
+  expect(c.textContent).toContain(commonCopy['common.unconfirmed'].en);
+  // The second press ends this one too, while its answer is still awaited.
+  await pressWithdraw(await askAgain(c));
+  await waitFor(() => live() === 0, 'the microphone off');
+  const calls = mic.getUserMedia.mock.calls.length;
+  await settle(LEAD_IN_MS + 1_000);
+  expect([live(), mic.getUserMedia.mock.calls.length]).toEqual([0, calls]);
+}, 90_000);
+
+it('in the test: "Cancel" in the dialog takes an unconfirmed withdrawal back', async () => {
+  const { c, dialog } = await atTheQuestion();
+  await unconfirmed(dialog);
+  await nothingRecords(c);
+  const again = await askAgain(c);
+  await click(await waitForButton(again, helpCopy['withdraw.cancel'].en));
+  await waitForButton(c, voiceCopy['voice.prep.ready'].en);
+}, 90_000);
+
+it('in the test: "Close" takes nothing back, nor does a reload', async () => {
+  const { c, dialog } = await atTheQuestion();
+  await unconfirmed(dialog);
+  await nothingRecords(c);
+  await app?.unmount();
+  const next = await reopened();
+  await waitFor(() => next.textContent?.includes(commonCopy['common.unconfirmed'].en), 'the line');
+  await nothingRecords(next);
+  await click(await waitForButton(next, voiceCopy['voice.prep.goOn'].en));
+  await waitForButton(next, voiceCopy['voice.prep.ready'].en);
+  await app?.unmount();
+  const last = await reopened(); // and that is kept too
+  await waitForButton(last, voiceCopy['voice.prep.ready'].en);
+}, 90_000);
+
+/** Closes the dialog without a word about the withdrawal: only "Cancel" takes one back. */
+const escape = () =>
+  act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+
+it('in the test: a withdrawal that was refused holds nothing back, but for one that nobody confirmed before it', async () => {
+  let answer = 429;
+  const { c, dialog } = await atTheQuestion(() => json(answer, { error: 'unavailable' }));
+  await pressWithdraw(dialog);
+  await waitFor(() => dialog.querySelector('[role="alert"]'), 'the refusal');
+  await escape();
+  await waitForButton(c, voiceCopy['voice.prep.ready'].en);
+  answer = 503;
+  await click(await waitForButton(c, helpCopy['withdraw.open'].en));
+  await unconfirmed(await waitFor(() => c.querySelector('dialog'), 'the dialog'));
+  answer = 429;
+  const again = await askAgain(c);
+  await pressWithdraw(again);
+  await waitFor(() => again.querySelector('[role="alert"]'), 'the second refusal');
+  await escape();
+  await nothingRecords(c);
 }, 60_000);
 
 it('in the test: "Cancel" goes back to the question, and the recording starts after its lead-in', async () => {

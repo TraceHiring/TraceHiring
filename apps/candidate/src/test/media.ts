@@ -49,8 +49,12 @@ export const IMAGE_RETRY = {
   backoffMs: [1_000, 2_000, 4_000],
 } as const;
 
-/** One image's outcome: shown, final (404 or bad media: the line), or failed for now (the line with "Try again"). */
-export type ImageLoad = { kind: 'ok'; url: string } | { kind: 'final' } | { kind: 'failed' };
+/**
+ * One image's outcome: shown, final (404 or bad media: the line), or failed for now (the line with "Try again"). `refused`: the edge
+ * said no, and only the candidate's button asks once more.
+ */
+export type ImageLoad =
+  { kind: 'ok'; url: string } | { kind: 'final' } | { kind: 'failed'; refused?: true };
 
 type Attempt = ImageLoad | { kind: 'retry'; waitMs?: number };
 
@@ -74,7 +78,9 @@ const attempt = async (
             waitMs: retryAfterMs(res.retryAfterSeconds),
           };
     }
-    return { kind: 'failed' };
+    return res.status >= 400 && res.status < 500
+      ? { kind: 'failed', refused: true }
+      : { kind: 'failed' };
   }
   const { type, bytes } = res.value;
   if (!(ITEM_IMAGE_TYPES as readonly string[]).includes(type)) return { kind: 'final' };
