@@ -31,6 +31,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isEntryPoint } from './lib/cli.mjs';
 import { LOCAL_DB_CONTAINER, isUuid } from './ops/lib.mjs';
+import { scenarios as m4Scenarios } from './races/m4.mjs';
+import { scenarios as m5Scenarios } from './races/m5.mjs';
 
 const TAG = 'test-concurrency-local';
 const WAIT_MS = 10_000;
@@ -1856,6 +1858,14 @@ export const M3B_SCENARIOS = Object.freeze([
   },
 ]);
 
+/** What a milestone's race file is given (scripts/races/): the sessions, the waits and the roles of the scenarios above. */
+export const RACE_HELPERS = Object.freeze({
+  ...{ runOnce, openSession, until, race, heldWhile },
+  ...{ uuid, marker, suffixOf, asOwnerSql, asJobSql, WORKER_USER },
+});
+export const M4_SCENARIOS = Object.freeze(m4Scenarios(RACE_HELPERS));
+export const M5_SCENARIOS = Object.freeze(m5Scenarios(RACE_HELPERS));
+
 export async function main({
   out = process.stdout,
   env = process.env,
@@ -1889,7 +1899,10 @@ export async function main({
         : 'refused up front, both owners stay',
     );
   }
-  for (const s of [...M1_SCENARIOS, ...M2_SCENARIOS, ...M3A_SCENARIOS, ...M3B_SCENARIOS]) {
+  for (const s of [
+    ...[...M1_SCENARIOS, ...M2_SCENARIOS, ...M3A_SCENARIOS, ...M3B_SCENARIOS],
+    ...[...M4_SCENARIOS, ...M5_SCENARIOS],
+  ]) {
     let problem;
     try {
       problem = await s.run();

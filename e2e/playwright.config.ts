@@ -1,10 +1,12 @@
 // Playwright config for the D1 end-to-end slice (specs/d1-demo-slice.md §7.2, §7.3, D1-17). Chromium only, a fake
-// camera. Five projects, chosen by the run:
+// camera. Six projects, chosen by the run:
 //  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec but the m3a-*.spec.ts ones, one at a time, then
-//    `local-m3a`: the m3a-*.spec.ts ones that are not chaos, up to five files at the same time (they mostly wait for
-//    real time to pass: a 5-minute deadline, a suspension). Both inside 25 minutes;
+//    `local-m3a`: the m3a-*, m3b-*, m4-* and m5-*.spec.ts ones that are neither chaos nor a measurement, up to five files at the
+//    same time (they mostly wait for real time to pass: a 5-minute deadline, a suspension). Both inside 25 minutes;
 //  - `m3a-chaos` (E2E_LOCAL=1 and E2E_M3A_CHAOS=1, scripts/e2e-local.mjs --pg-fault-proxy; M3a A-25): only those, with
 //    a JSON report that script reads, so a run in which no chaos spec ran cannot pass;
+//  - `measure` (E2E_LOCAL=1 and E2E_MEASURE=1; M4 and M5): the three specs that measure a time, one after the other on a quiet
+//    machine, and never in another run;
 //  - `phone` (E2E_LOCAL=1 and E2E_PHONE=1, scripts/e2e-local.mjs --phone; M3b DC-M3b-3): the folder `phone` only, where a
 //    person takes a test on a real phone; no browser of this computer opens;
 //  - `staging` (E2E_STAGING=1): tests/d1-slice.spec.ts only, with no trace ever kept (no secret in an artifact).
@@ -28,14 +30,24 @@ const PHONE = process.env['E2E_PHONE'] === '1';
 if (PHONE && process.env['E2E_LOCAL'] !== '1') {
   throw new Error('E2E_PHONE=1 needs E2E_LOCAL=1');
 }
+const MEASURE = process.env['E2E_MEASURE'] === '1';
+if (MEASURE && process.env['E2E_LOCAL'] !== '1') {
+  throw new Error('E2E_MEASURE=1 needs E2E_LOCAL=1');
+}
+if ([CHAOS, PHONE, MEASURE].filter(Boolean).length > 1) {
+  throw new Error('set one of E2E_M3A_CHAOS, E2E_PHONE and E2E_MEASURE');
+}
 const CHAOS_REPORT =
   process.env['E2E_M3A_CHAOS_TRY'] === '1'
     ? './test-results/m3a-chaos-try.json'
     : './test-results/m3a-chaos.json';
 /** The specs that run in real time for 20 minutes or more (specs/m3a-session-authority.md A-25). */
 const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
-/** The other M3a specs and the M3b ones: each file has its own recruiter, test and candidates, so files can run side by side. */
-const M3A_SPECS = /(?:m3a-(?!chaos-)|m3b-)[^/\\]*\.spec\.ts$/;
+/** The specs that measure a time (AT-M4-11, AT-M4-35, AT-M5-01): nothing else may run beside them. */
+const MEASURE_SPECS = /(?:m4-capture-latency|m4-band-latency|m5-fast-score)\.spec\.ts$/;
+/** The other specs of M3a to M5: each file has its own recruiter, test and candidates, so files can run side by side. */
+const M3A_SPECS =
+  /(?:m3a-(?!chaos-)|m3b-|m4-(?!capture-latency\.|band-latency\.)|m5-(?!fast-score\.))[^/\\]*\.spec\.ts$/;
 const VIEWPORT = { width: 1280, height: 720 };
 /** A synthetic camera feed and microphone, and no permission prompt (candidate start photo, RT-9). */
 const FAKE_MEDIA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'];
@@ -50,7 +62,7 @@ if (STAGING) {
 
 const local: PlaywrightTestProject = {
   name: 'local',
-  testIgnore: [CHAOS_SPECS, M3A_SPECS],
+  testIgnore: [CHAOS_SPECS, M3A_SPECS, MEASURE_SPECS],
   // One serial spec runs the whole slice (D1-17), and some specs measure time.
   workers: 1,
   use: {
@@ -85,6 +97,13 @@ const chaos: PlaywrightTestProject = {
   ...(local.use === undefined ? {} : { use: local.use }),
 };
 
+const measure: PlaywrightTestProject = {
+  name: 'measure',
+  testMatch: MEASURE_SPECS,
+  workers: 1,
+  ...(localM3a.use === undefined ? {} : { use: localM3a.use }),
+};
+
 const phone: PlaywrightTestProject = {
   name: 'phone',
   testDir: './phone',
@@ -114,7 +133,7 @@ export default defineConfig({
   outputDir: './test-results',
   // The tests of one file always run in order; only the local-m3a project runs files side by side.
   fullyParallel: false,
-  workers: STAGING || CHAOS || RECORD || PHONE ? 1 : 5,
+  workers: STAGING || CHAOS || RECORD || PHONE || MEASURE ? 1 : 5,
   forbidOnly: process.env['CI'] !== undefined,
   retries: 0,
   reporter: [
@@ -133,5 +152,13 @@ export default defineConfig({
       ...(RECORD ? { slowMo: 250 } : {}),
     },
   },
-  projects: STAGING ? [staging] : CHAOS ? [chaos] : PHONE ? [phone] : [local, localM3a],
+  projects: STAGING
+    ? [staging]
+    : CHAOS
+      ? [chaos]
+      : PHONE
+        ? [phone]
+        : MEASURE
+          ? [measure]
+          : [local, localM3a],
 });

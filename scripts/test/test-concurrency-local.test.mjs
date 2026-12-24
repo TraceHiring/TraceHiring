@@ -57,6 +57,9 @@ import {
   waitingSql,
   DECISIONS,
   M3B_SCENARIOS,
+  M4_SCENARIOS,
+  M5_SCENARIOS,
+  RACE_HELPERS,
   SCORING_WRITES,
   cardStateSql,
   finishCardSql,
@@ -833,5 +836,31 @@ describe('test-concurrency-local: M3b (AT-M3b-39)', () => {
     expect(remindersVerdict({ ...ok, during: '1' })).toMatch(/took 1 and then 0/);
     expect(remindersVerdict({ ...ok, after: '3' })).toMatch(/took 0 and then 3/);
     expect(remindersVerdict({ ...ok, state: '3|3|3|1|2' })).toMatch(/the outbox reads/);
+  });
+});
+
+// The M4 bridge (specs/m4-capture-integrity.md §12.2): each milestone keeps its races in a file of its own.
+describe('the race files of M4 and M5', () => {
+  it('each scenario has a name of its own, a run and the words of its success', () => {
+    const all = [
+      ...M2_SCENARIOS,
+      ...M3A_SCENARIOS,
+      ...M3B_SCENARIOS,
+      ...M4_SCENARIOS,
+      ...M5_SCENARIOS,
+    ];
+    expect(new Set(all.map((s) => s.name)).size).toBe(all.length);
+    for (const s of [...M4_SCENARIOS, ...M5_SCENARIOS]) {
+      expect([typeof s.name, typeof s.run, typeof s.ok], s.name).toEqual([
+        'string',
+        'function',
+        'string',
+      ]);
+    }
+  });
+
+  it('get their helpers handed in, all of them there', () => {
+    expect(Object.isFrozen(RACE_HELPERS)).toBe(true);
+    for (const [name, helper] of Object.entries(RACE_HELPERS)) expect(helper, name).toBeDefined();
   });
 });
