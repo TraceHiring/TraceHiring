@@ -16,7 +16,7 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-9 | Closed by the REVIEW chat: 22 of 23 broken rules are caught by a browser test for the right reason; the last one is a second guard that unit tests notice. Runs 51489897762, 51489902269, 51505011224, 51505015056, 51505018921, 51505023018, 51506635771 (in 51489907030 no M3b test had started) | |
 | M3B-REV-10 | **Both gates passed on M3b code:** run 51505005136 on `fba3f648`, job `e2e-m3a-chaos`, 20 minutes without a network and 30 without Postgres (59 minutes). The run as a whole is red for the second unstable test below. Once more on the final commit | `fecf405e` |
 | M3B-REV-11 | Done: NVDA (M8, founder 2026-12-24) and the others of the review's row, summary section 5 | this commit |
-| M3B-REV-12, 13, 24 | Fixed by a writer, merged; not reviewed | `c47e9c3f`, `3893e165`, `b15c2b3c` |
+| M3B-REV-12, 13, 24 | Fixed. REV-24 had two leftovers, both real, and three smaller faults on the same page: fixed too | `c47e9c3f`, `3893e165`, `b15c2b3c`; `a06657d8`, `e7d0fc9e` |
 | M3B-REV-14 | Fixed as W2-2 says; ruled so by supervisor 2. Closed for `consents` only: the state **and the time** (`sessions.withdrawn_at`) of the session, and the state of the invitation, still tell an assigned reviewer (asked of the database: 6 of 6, 12 of 12): owner M6, summary section 5 | `53d3491b` |
 | M3B-REV-15 | Fixed; closed drives too, found by the database review of the fixes | `3c31d425`, `20261224140000` |
 | M3B-REV-16 | Done: 28 more cases, each named constraint was dropped once and its cases failed; the coverage list is merged with it | `3c31d425`, `53d3491b`, `720b435f` |
