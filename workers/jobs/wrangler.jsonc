@@ -93,17 +93,20 @@
             "max_retries": 15,
             "dead_letter_queue": "trace-session-mirror-dlq-dev",
           },
-          // M1 R5-13: AI drafting and member provisioning, one job per message; queue() dispatches on the queue.
+          // M1 R5-13: AI drafting and member provisioning, one job per message; queue() dispatches on the queue. A minute between two
+          // deliveries, so that one short outage of the database does not use up all six (M1-REV-5).
           {
             "queue": "trace-authoring-dev",
             "max_batch_size": 1,
             "max_retries": 5,
+            "retry_delay": 60,
             "dead_letter_queue": "trace-authoring-dlq-dev",
           },
           {
             "queue": "trace-admin-dev",
             "max_batch_size": 1,
             "max_retries": 5,
+            "retry_delay": 60,
             "dead_letter_queue": "trace-admin-dlq-dev",
           },
           // M2 R5-9: the messaging consumer, 8 attempts (spec §6.3).
@@ -180,12 +183,14 @@
             "queue": "trace-authoring-staging",
             "max_batch_size": 1,
             "max_retries": 5,
+            "retry_delay": 60,
             "dead_letter_queue": "trace-authoring-dlq-staging",
           },
           {
             "queue": "trace-admin-staging",
             "max_batch_size": 1,
             "max_retries": 5,
+            "retry_delay": 60,
             "dead_letter_queue": "trace-admin-dlq-staging",
           },
           {

@@ -125,12 +125,14 @@ const EXPECTED = {
         queue: 'trace-authoring-<env>',
         max_batch_size: 1,
         max_retries: 5,
+        retry_delay: 60,
         dead_letter_queue: 'trace-authoring-dlq-<env>',
       },
       {
         queue: 'trace-admin-<env>',
         max_batch_size: 1,
         max_retries: 5,
+        retry_delay: 60,
         dead_letter_queue: 'trace-admin-dlq-<env>',
       },
       // M2 R5-9: max_retries 7 = 8 attempts (spec §6.3), then the DLQ. BUILD 4 lead decision L4: one consumer
@@ -402,6 +404,22 @@ describe('cross-Worker wiring', () => {
     },
   );
 
+  // M1-REV-5 (ruling B-14): six deliveries within seconds all fall into one short outage of the database. The other queues set the
+  // delay of each retry in code.
+  it.each(ENVS)(
+    'env %s: a minute between two deliveries of a drafting or member message',
+    (env) => {
+      expect(block('jobs', env).queues.consumers.map((c) => [c.queue, c.retry_delay])).toEqual([
+        [`trace-session-mirror-${env}`, undefined],
+        [`trace-authoring-${env}`, 60],
+        [`trace-admin-${env}`, 60],
+        [`trace-messages-${env}`, undefined],
+        [`trace-integrity-${env}`, undefined],
+        [`trace-scoring-${env}`, undefined],
+      ]);
+    },
+  );
+
   // M3a A-20: off in every committed config; only a deploy sets it (check-deploy-vars bounds the value).
   it('RELOGIN_AMNESTY_UNTIL is "0" on the edge in every env, and on no other Worker', () => {
     for (const env of ENVS) {
@@ -434,7 +452,13 @@ describe('cross-Worker wiring', () => {
         expect(block('api', env).queues.producers).toContainEqual({ binding, queue });
         const consumers = block('jobs', env).queues.consumers.filter((c) => c.queue === queue);
         expect(consumers).toEqual([
-          { queue, max_batch_size: 1, max_retries: 5, dead_letter_queue: `${name}-dlq-${env}` },
+          {
+            queue,
+            max_batch_size: 1,
+            max_retries: 5,
+            retry_delay: 60,
+            dead_letter_queue: `${name}-dlq-${env}`,
+          },
         ]);
         for (const worker of ['edge', 'jobs']) {
           expect(names(block(worker, env).queues?.producers, 'queue')).not.toContain(queue);
