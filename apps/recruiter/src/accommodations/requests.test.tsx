@@ -38,6 +38,10 @@ const workspaces = (...ids: string[]) =>
 const listPath = (ws: string) => `/workspaces/${ws}/extra-time-requests`;
 const grantPath = (n: number) => `/extra-time-requests/${uid(100 + n)}/grant`;
 
+/** What the page says of a decision when no answer, or no readable one, came back. */
+const UNKNOWN =
+  'It is not known whether this decision was taken. You can choose again: a request is answered only once.';
+
 let mounted: Mounted | undefined;
 afterEach(() => {
   mounted?.unmount();
@@ -236,7 +240,7 @@ describe('the waiting requests', () => {
 
   it.each<[string, number, string, string]>([
     ['a refusal', 409, 'conflict', CONFLICT_TEXT],
-    ['another failure', 503, 'unavailable', errorText('unavailable')],
+    ['another failure', 503, 'unavailable', UNKNOWN],
   ])(
     '%s that comes after paging is said on the page the reader is on now, and leaves the reader there',
     async (_name, status, code, text) => {
@@ -353,10 +357,6 @@ describe('the waiting requests', () => {
     expect(el.container.querySelector('[role="alert"]')).not.toBeNull();
   });
 });
-
-/** What the page says of a decision when no answer, or no readable one, came back. */
-const UNKNOWN =
-  'It is not known whether this decision was taken. You can choose again: a request is answered only once.';
 
 /** An answer that waits until the test lets it come. `lost` breaks the connection instead. */
 function held() {
@@ -487,6 +487,178 @@ describe('a decision that fails on a later page', () => {
     expect(reads(calls)).toBe(before);
     expect(rows(el)[0]?.textContent).toContain('3 Dec 2026');
     expect(el.button('Approve +50 %').disabled).toBe(false);
+  });
+});
+
+describe('what is known of a decision that failed', () => {
+  const answered = async (status: number, body: unknown) => {
+    const made = await mount((call) =>
+      call.method === 'PUT' ? { status, body } : list([request(1)])(call),
+    );
+    await made.el.click(made.el.button('Approve +50 %'));
+    return made;
+  };
+
+  it.each<[string, number, unknown]>([
+    ['503', 503, { error: { code: 'unavailable' } }],
+    ['500', 500, { error: { code: 'internal' } }],
+    ['another 5xx', 503, { error: { code: 'crypto_unavailable' } }],
+    ['a 502 without a code', 502, 'Bad gateway'],
+    ['a code this page does not know', 500, { error: { code: 'synthetic_new_code' } }],
+  ])('%s: it is not known whether the decision was taken', async (_name, status, body) => {
+    const { el, calls } = await answered(status, body);
+    expect(alerts(el)).toEqual([UNKNOWN]);
+    expect(el.button('Approve +50 %').disabled).toBe(false);
+    expect(reads(calls)).toBe(1);
+  });
+
+  it.each<[string, number, string]>([
+    ['forbidden', 403, 'Something went wrong. Try again.'],
+    ['bad_request', 400, errorText('bad_request')],
+    ['unauthorized', 401, errorText('unauthorized')],
+    ['aal2_required', 403, errorText('aal2_required')],
+    ['rate_limited', 429, errorText('rate_limited')],
+  ])('%s: the server did nothing, so nothing is unknown', async (code, status, text) => {
+    const { el } = await answered(status, { error: { code } });
+    expect(alerts(el)).toEqual([text]);
+  });
+});
+
+describe('two rows of one page that both fail', () => {
+  /** The messages, each with the request it is about. */
+  const said = (el: Mounted) =>
+    [...el.container.querySelectorAll('[role="alert"]')].map((a) => [
+      a.textContent,
+      el.container.querySelector(`[id="${a.getAttribute('aria-describedby') ?? ''}"]`)?.textContent,
+    ]);
+
+  it('both messages stay, each with its request, until the next decision', async () => {
+    const answers = [held(), held()];
+    const { el } = await mount((call) => {
+      const n = [1, 2, 3].find((i) => call.path === grantPath(i));
+      if (n === undefined) return list([request(1), request(2), request(3)])(call);
+      const after = answers[n - 1]?.after;
+      return { ...failure(409, 'conflict'), ...(after === undefined ? {} : { after }) };
+    });
+    await el.click(rows(el)[0]?.querySelector('button') as Element);
+    await el.click(rows(el)[1]?.querySelector('button') as Element);
+    answers[0]?.come();
+    await el.settle();
+    answers[1]?.lost();
+    await el.settle();
+    expect(said(el)).toEqual([
+      [CONFLICT_TEXT, 'Request: +50 %, asked 1 Dec 2026, 10:00 IST'],
+      [UNKNOWN, 'Request: +50 %, asked 2 Dec 2026, 10:00 IST'],
+    ]);
+    // The keyboard goes on from the message that came last.
+    expect(document.activeElement).toBe(el.container.querySelectorAll('[role="alert"]')[1]);
+    await el.click(rows(el)[2]?.querySelector('button') as Element);
+    expect(said(el)).toEqual([[CONFLICT_TEXT, 'Request: +50 %, asked 3 Dec 2026, 10:00 IST']]);
+  });
+
+  it('so do two that are said on another page', async () => {
+    const answers = [held(), held()];
+    const { el } = await mount((call) => {
+      const n = [1, 2].find((i) => call.path === grantPath(i));
+      if (n === undefined) return paged(() => [[request(1), request(2)], [request(3)]])(call);
+      return { ...failure(409, 'conflict'), after: answers[n - 1]?.after as Promise<void> };
+    });
+    await el.click(rows(el)[0]?.querySelector('button') as Element);
+    await el.click(rows(el)[1]?.querySelector('button') as Element);
+    await el.click(el.button('Next page'));
+    answers[0]?.come();
+    answers[1]?.come();
+    await el.settle();
+    const text = `About a request on another page: ${CONFLICT_TEXT}`;
+    expect(said(el)).toEqual([
+      [text, 'Request: +50 %, asked 1 Dec 2026, 10:00 IST'],
+      [text, 'Request: +50 %, asked 2 Dec 2026, 10:00 IST'],
+    ]);
+    expect(document.activeElement).toBe(el.container.querySelector('h2'));
+  });
+});
+
+describe('a decision that is taken after the filter was changed', () => {
+  const taken = request(1, { status: 'approved', decidedAt: '2026-12-02T04:30:00.000Z' });
+
+  /** Approves request 1 under "Waiting requests" (its answer is held), then shows all requests. */
+  async function changed(all: () => ExtraTimeRequestRow[][], slow?: Promise<void>) {
+    const answer = held();
+    const made = await mount((call) => {
+      if (call.path === grantPath(1)) return { body: taken, after: answer.after };
+      if (call.query['status'] === 'pending') return paged(() => [[request(1)]])(call);
+      const page = paged(all)(call);
+      return page === undefined || slow === undefined ? page : { ...page, after: slow };
+    });
+    await made.el.click(made.el.button('Approve +50 %'));
+    const filter = made.el.field('Show');
+    filter.focus();
+    await made.el.choose(filter, 'all');
+    await made.el.settle();
+    return { ...made, filter, answer };
+  }
+  const answers = (el: Mounted) => rows(el).map((tr) => tr.lastElementChild?.textContent);
+  const BUTTONS = 'Approve +50 %Give the automatic +25 %';
+
+  it('the new list shows the answer in its row; nothing else moves', async () => {
+    // The list was read before the decision was taken.
+    const { el, calls, filter, answer } = await changed(() => [[request(1), request(2)]]);
+    expect(answers(el)).toEqual([BUTTONS, BUTTONS]);
+    const before = reads(calls);
+    answer.come();
+    await el.settle();
+    expect(answers(el)).toEqual(['Approved +50 %', BUTTONS]);
+    expect(reads(calls)).toBe(before);
+    expect(document.activeElement).toBe(filter);
+    expect(alerts(el)).toEqual([]);
+  });
+
+  it('also when the new list was asked for before, and comes after, the decision', async () => {
+    const slow = held();
+    const { el, answer } = await changed(() => [[request(1), request(2)]], slow.after);
+    answer.come();
+    await el.settle();
+    expect(rows(el)).toHaveLength(0);
+    slow.come();
+    await el.settle();
+    expect(answers(el)).toEqual(['Approved +50 %', BUTTONS]);
+  });
+
+  it('a reader on another page of the new list stays there', async () => {
+    const { el, calls, answer } = await changed(() => [[request(1)], [request(3)]]);
+    await el.click(el.button('Next page'));
+    const before = reads(calls);
+    answer.come();
+    await el.settle();
+    expect(rows(el)[0]?.textContent).toContain('3 Dec 2026');
+    expect(answers(el)).toEqual([BUTTONS]);
+    expect(reads(calls)).toBe(before);
+    expect(document.activeElement).toBe(el.container.querySelector('h2'));
+  });
+
+  it('a list that does not hold the request is left alone', async () => {
+    const { el, calls, answer } = await changed(() => [[request(2)]]);
+    const before = reads(calls);
+    answer.come();
+    await el.settle();
+    expect(answers(el)).toEqual([BUTTONS]);
+    expect(rows(el)[0]?.textContent).toContain('2 Dec 2026');
+    expect(reads(calls)).toBe(before);
+  });
+
+  it.each<[string, number]>([
+    ['on that row goes to its answer, because the buttons are gone', 0],
+    ['on another row stays', 1],
+  ])('the focus %s', async (_name, at) => {
+    const { el, answer } = await changed(() => [[request(1), request(2)]]);
+    const button = rows(el)[at]?.querySelector('button');
+    button?.focus();
+    expect(document.activeElement).toBe(button);
+    answer.come();
+    await el.settle();
+    expect(document.activeElement).toBe(
+      at === 0 ? rows(el)[0]?.querySelector('td:last-child') : button,
+    );
   });
 });
 

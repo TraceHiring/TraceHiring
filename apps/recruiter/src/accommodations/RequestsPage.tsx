@@ -20,7 +20,7 @@ import { loadWorkspaces, type Workspace } from './workspaces';
 export const CONFLICT_TEXT = 'This request was already decided or has ended';
 /** Before the text of a failure that comes after the reader has gone to another page. */
 export const OTHER_PAGE_TEXT = 'About a request on another page: ';
-/** No answer came back, or none that can be read: the decision may have been taken. */
+/** No answer came back, none that can be read, or a fault of the server: the decision may have been taken. */
 export const UNKNOWN_TEXT =
   'It is not known whether this decision was taken. You can choose again: a request is answered only once.';
 export const SILENCE_TEXT = 'With no decision only the automatic amount is given.';
@@ -46,11 +46,20 @@ export function answerText(r: ExtraTimeRequestRow): string {
   }
 }
 
+/** The refusals with which the server certainly did nothing (services/api org-context.ts). Any other code leaves it open. */
+const NOTHING_DONE: ReadonlySet<string> = new Set([
+  'bad_request',
+  'unauthorized',
+  'aal2_required',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+]);
+
 /** What a decision that did not count, or may not have, is told as. */
 function failureText(code: string): string {
   if (code === 'conflict') return CONFLICT_TEXT;
-  if (code === 'network' || code === 'invalid_response') return UNKNOWN_TEXT;
-  return errorText(code);
+  return NOTHING_DONE.has(code) ? errorText(code) : UNKNOWN_TEXT;
 }
 
 /** A request in the words of its row: it has no other name (rule 5). */
@@ -73,6 +82,18 @@ function RequestRow({
   useEffect(() => {
     if (focus) answer.current?.focus();
   }, [focus]);
+  /** True while the reader is on a button here that was not pressed. */
+  const onButton = useRef(false);
+  const waiting = request.status === 'pending';
+  useEffect(() => {
+    // A decision made under another filter was taken: the button the reader was on is gone.
+    if (!waiting && onButton.current) answer.current?.focus();
+    if (!waiting) onButton.current = false;
+  }, [waiting]);
+  const decide = (approve: boolean) => {
+    onButton.current = false;
+    onDecide(approve);
+  };
   const asked = `asked-${request.id}`;
   return (
     <tr>
@@ -81,15 +102,23 @@ function RequestRow({
       <td id={asked}>{formatTime(request.requestedAt)}</td>
       <td>{request.decisionDueAt === null ? 'None' : formatTime(request.decisionDueAt)}</td>
       <td ref={answer} tabIndex={-1}>
-        {request.status === 'pending' ? (
-          <span className={ui.row}>
+        {waiting ? (
+          <span
+            className={ui.row}
+            onFocus={() => {
+              onButton.current = true;
+            }}
+            onBlur={() => {
+              onButton.current = false;
+            }}
+          >
             <button
               type="button"
               className={ui.button}
               aria-describedby={asked}
               disabled={busy}
               onClick={() => {
-                onDecide(true);
+                decide(true);
               }}
             >
               {`Approve +${String(request.requestedPct)} %`}
@@ -100,7 +129,7 @@ function RequestRow({
               aria-describedby={asked}
               disabled={busy}
               onClick={() => {
-                onDecide(false);
+                decide(false);
               }}
             >
               {`Give the automatic +${String(request.automaticPct)} %`}
@@ -157,13 +186,43 @@ export function RequestsTable({
   );
 }
 
+/** One failed decision, above the list. */
+interface Failure {
+  key: number;
+  about: string;
+  text: string;
+  /** True on the page where the button was pressed. */
+  here: boolean;
+}
+
+function FailureMessage({ failure }: { failure: Failure }) {
+  const id = useId();
+  const message = useRef<HTMLParagraphElement>(null);
+  const { here } = failure;
+  // The pressed button was disabled, and after a 409 it is gone: the keyboard goes on from the message. On another
+  // page there was no such button: the message is only announced.
+  useEffect(() => {
+    if (here) message.current?.focus();
+  }, [here]);
+  return (
+    <div>
+      <p role="alert" className={ui.alert} ref={message} tabIndex={-1} aria-describedby={id}>
+        {failure.text}
+      </p>
+      <p id={id} className={ui.note}>{`Request: ${failure.about}`}</p>
+    </div>
+  );
+}
+
 function WorkspaceRequests({
   api,
   workspace,
   named,
   shown,
   title,
+  taken,
   onDecision,
+  onTaken,
   onLateFailure,
 }: {
   api: ApiClient;
@@ -173,8 +232,11 @@ function WorkspaceRequests({
   shown: Shown;
   /** The page's heading, which is also the heading of the only list. */
   title: RefObject<HTMLHeadingElement | null>;
+  /** The requests answered on this page since it was opened, whichever list they were answered in. */
+  taken: ReadonlyMap<string, ExtraTimeRequestRow>;
   /** A decision is being made. */
   onDecision(): void;
+  onTaken(request: ExtraTimeRequestRow): void;
   /** A decision failed after this list was replaced by one under another filter: the text to say above that one. */
   onLateFailure(text: string): void;
 }) {
@@ -207,22 +269,20 @@ function WorkspaceRequests({
       page.current = null;
     };
   }, [pager.page]);
-  const [failure, setFailure] = useState<{ about: string; text: string; here: boolean } | null>(
-    null,
-  );
-  const aboutId = useId();
-  const message = useRef<HTMLParagraphElement>(null);
-  // The pressed button was disabled, and after a 409 it is gone: the keyboard goes on from the message. On another
-  // page there was no such button: the message is only announced.
-  useEffect(() => {
-    if (failure?.here === true) message.current?.focus();
-  }, [failure]);
+  /** Several rows can wait for their answers at once, so several can fail. */
+  const [failures, setFailures] = useState<readonly Failure[]>([]);
+  const failureKey = useRef(0);
+  const addFailure = (failure: Omit<Failure, 'key'>) => {
+    failureKey.current += 1;
+    const key = failureKey.current;
+    setFailures((all) => [...all, { ...failure, key }]);
+  };
 
   /** What was said about one row or one answer ends with the page it was on. */
   const forget = () => {
     latest.current = null;
     setAnsweredId(null);
-    setFailure(null);
+    setFailures([]);
   };
 
   const decide = async (request: ExtraTimeRequestRow, approve: boolean) => {
@@ -235,7 +295,7 @@ function WorkspaceRequests({
     const result = await grantExtraTime(api, id, { approve });
     setBusyIds((ids) => new Set([...ids].filter((other) => other !== id)));
     if (result.ok) {
-      pager.patch((rows) => rows.map((r) => (r.id === id ? result.data : r)));
+      onTaken(result.data);
       if (latest.current === id) setAnsweredId(id);
       return;
     }
@@ -248,15 +308,17 @@ function WorkspaceRequests({
     }
     if (page.current !== asked) {
       // The reader is on another page: say it there, and leave the reader there. Going back reads that page again.
-      setFailure({ about, text: OTHER_PAGE_TEXT + text, here: false });
+      addFailure({ about, text: OTHER_PAGE_TEXT + text, here: false });
       return;
     }
-    setFailure({ about, text, here: true });
+    addFailure({ about, text, here: true });
     // The list is out of date about this request.
     if (result.code === 'conflict' || result.code === 'not_found') pager.reload();
   };
 
   const { state } = pager;
+  // A list that was read before a decision was taken still has its request as waiting. An answer is final.
+  const current = (r: ExtraTimeRequestRow) => (r.status === 'pending' ? (taken.get(r.id) ?? r) : r);
   return (
     <div className={ui.stack}>
       {named && (
@@ -264,20 +326,9 @@ function WorkspaceRequests({
           {workspace.name}
         </h3>
       )}
-      {failure !== null && (
-        <>
-          <p
-            role="alert"
-            className={ui.alert}
-            ref={message}
-            tabIndex={-1}
-            aria-describedby={aboutId}
-          >
-            {failure.text}
-          </p>
-          <p id={aboutId} className={ui.note}>{`Request: ${failure.about}`}</p>
-        </>
-      )}
+      {failures.map((failure) => (
+        <FailureMessage key={failure.key} failure={failure} />
+      ))}
       {state.kind === 'loading' && <p role="status">Loading...</p>}
       {state.kind === 'error' && (
         <p role="alert" className={ui.alert}>
@@ -289,7 +340,7 @@ function WorkspaceRequests({
           <p>{shown === 'pending' ? 'No requests are waiting.' : 'No requests yet.'}</p>
         ) : (
           <RequestsTable
-            requests={state.rows}
+            requests={state.rows.map(current)}
             busyIds={busyIds}
             answeredId={answeredId}
             onDecide={(request, approve) => void decide(request, approve)}
@@ -335,6 +386,7 @@ export function AccommodationsRoute() {
   /** Kept here, because a list ends with its filter. */
   const [late, setLate] = useState<readonly { key: number; text: string }[]>([]);
   const lateKey = useRef(0);
+  const [taken, setTaken] = useState<ReadonlyMap<string, ExtraTimeRequestRow>>(new Map());
   const title = useRef<HTMLHeadingElement | null>(null);
   const supabase = runtime?.supabase ?? null;
   const load = useCallback(
@@ -390,6 +442,10 @@ export function AccommodationsRoute() {
             title={title}
             onDecision={() => {
               setLate([]);
+            }}
+            taken={taken}
+            onTaken={(request) => {
+              setTaken((all) => new Map([...all, [request.id, request]]));
             }}
             onLateFailure={(text) => {
               lateKey.current += 1;
