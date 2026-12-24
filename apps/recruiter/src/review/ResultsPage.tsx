@@ -34,14 +34,17 @@ export function QualityCell({
   if (withdrawnAt !== null || quality.state === 'withheld') {
     return <span>{withdrawnText(withdrawnAt)}</span>;
   }
-  if (quality.state === 'pending') return <span>Scoring...</span>;
+  if (quality.state === 'ready') {
+    return (
+      <span>
+        {quality.score}
+        {quality.belowCutoff ? ' · Below cutoff' : ''}
+      </span>
+    );
+  }
   if (quality.state === 'not_scored') return <span>{NOT_SCORED_TEXT}</span>;
-  return (
-    <span>
-      {quality.score}
-      {quality.belowCutoff ? ' · Below cutoff' : ''}
-    </span>
-  );
+  // Pending, and every state this build does not know yet: never shown as a number.
+  return <span>Scoring...</span>;
 }
 
 export interface ResultsViewProps {

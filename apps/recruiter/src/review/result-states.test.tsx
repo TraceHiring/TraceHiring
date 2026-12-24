@@ -31,7 +31,7 @@ import {
   REPORT_ID,
   type RouteTable,
 } from '../reports/report.test-helpers';
-import { ResultsView } from './ResultsPage';
+import { QualityCell, ResultsView } from './ResultsPage';
 import { ReviewQueueView } from './ReviewQueuePage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -405,5 +405,16 @@ describe('a withdrawal on the invitation lists', () => {
     const actions = (el: HTMLElement) =>
       [...el.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
     expect(actions(panel(AT))).toEqual(actions(panel(null)));
+  });
+});
+
+// The M4 bridge (docs/progress/m4-prep/bridge.md §3.4): M5 adds states, and a page that was open before then must not guess.
+describe('a state this build does not know', () => {
+  it('an unknown state shows no number', () => {
+    const unknown = { state: 'needs_attention', score: 47, belowCutoff: true };
+    const html = renderToString(
+      <QualityCell quality={unknown as unknown as Row['quality']} withdrawnAt={null} />,
+    );
+    expect(html).toBe('<span>Scoring...</span>');
   });
 });
