@@ -44,6 +44,7 @@ import {
   secretRefs,
 } from '../check-workflows.mjs';
 import { REQUIRED_VARS } from '../check-deploy-vars.mjs';
+import { CHECKED_DIR } from '../lib/report-secrets.mjs';
 import { cleanupTempDirs, makeTempDir, writeFiles } from './fixtures/checks/temp-repo.mjs';
 
 afterEach(cleanupTempDirs);
@@ -2339,7 +2340,9 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
     expect(E2E_JOB).toBe('e2e-local');
     expect(E2E_IF).toBe("github.event_name != 'push' || github.ref != 'refs/heads/main'");
     expect(E2E_MAX_MINUTES).toBe(25);
-    expect([...E2E_ARTIFACT_PATHS]).toEqual(['e2e/playwright-report', 'e2e/test-results']);
+    expect([...E2E_ARTIFACT_PATHS]).toEqual(['e2e/checked-reports']);
+    expect(E2E_ARTIFACT_PATHS).toEqual([CHECKED_DIR]);
+    expect(step(doc(), /upload-artifact/).with.path).toBe(CHECKED_DIR);
     expect(job(doc()).if).toBe(E2E_IF);
     expect(check(() => {})).toBe('');
   });
@@ -2435,15 +2438,35 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
   it.each([
     ['30 days', (w) => (w['retention-days'] = 30)],
     ['no retention', (w) => delete w['retention-days']],
-    ['a path outside e2e/', (w) => (w.path = 'e2e/playwright-report\n.\n')],
+    ['a path outside e2e/', (w) => (w.path = 'e2e/checked-reports\n.\n')],
+    ['the reports before the check (D1-SEC-3)', (w) => (w.path = 'e2e/test-results')],
+    [
+      'the reports beside the checked ones',
+      (w) => (w.path = 'e2e/checked-reports\ne2e/playwright-report\n'),
+    ],
     ['the browser cache', (w) => (w.path = '~/.cache/ms-playwright')],
     ['the whole e2e folder', (w) => (w.path = 'e2e')],
     ['no path', (w) => delete w.path],
   ])('keeps the uploaded artifact small and synthetic: rejects %s', (_label, edit) => {
     expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
-      /e2e-local artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
+      /e2e-local artifacts must be only e2e\/checked-reports, kept at most 7 days/,
     );
   });
+
+  it.each([E2E_JOB, E2E_M2_BULK_JOB, E2E_M3A_CHAOS_JOB])(
+    '%s: no step but the stack may fill the folder that is uploaded',
+    (name) => {
+      const extra = (more) =>
+        check((d) => d.jobs[name].steps.splice(-1, 0, { name: 'x', ...more }));
+      const said = new RegExp(`${name} may name e2e/checked-reports only in its upload step`);
+      expect(extra({ run: 'cp -r e2e/test-results e2e/checked-reports' })).toMatch(said);
+      expect(
+        extra({ run: 'cp -r test-results checked-reports', 'working-directory': 'e2e' }),
+      ).toMatch(said);
+      expect(extra({ run: 'cp -r a "$TO"', env: { TO: 'e2e/checked-reports' } })).toMatch(said);
+      expect(extra({ run: 'echo fine' })).not.toMatch(said);
+    },
+  );
 
   it.each([
     ['no inputs', (d) => (d.on.workflow_dispatch = null)],
@@ -2560,7 +2583,7 @@ describe('e2e-m2-bulk job (M2 R5-28)', () => {
     ['the whole e2e folder', (w) => (w.path = 'e2e')],
   ])('keeps the uploaded artifact small and synthetic: rejects %s', (_label, edit) => {
     expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
-      /e2e-m2-bulk artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
+      /e2e-m2-bulk artifacts must be only e2e\/checked-reports, kept at most 7 days/,
     );
   });
 });
@@ -2660,7 +2683,7 @@ describe('e2e-m3a-chaos job (M3a A-25)', () => {
     ['the whole e2e folder', (w) => (w.path = 'e2e')],
   ])('keeps the uploaded artifact small and synthetic: rejects %s', (_label, edit) => {
     expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
-      /e2e-m3a-chaos artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
+      /e2e-m3a-chaos artifacts must be only e2e\/checked-reports, kept at most 7 days/,
     );
   });
 

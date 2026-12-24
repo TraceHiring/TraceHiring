@@ -104,9 +104,7 @@ jobs:
         uses: actions/upload-artifact@1111111111111111111111111111111111111111
         with:
           name: e2e-local-report
-          path: |
-            e2e/playwright-report
-            e2e/test-results
+          path: e2e/checked-reports
           retention-days: 7
 
   e2e-m2-bulk:
@@ -132,9 +130,7 @@ jobs:
         uses: actions/upload-artifact@1111111111111111111111111111111111111111
         with:
           name: e2e-m2-bulk-report
-          path: |
-            e2e/playwright-report
-            e2e/test-results
+          path: e2e/checked-reports
           retention-days: 7
 
   e2e-m3a-chaos:
@@ -160,9 +156,7 @@ jobs:
         uses: actions/upload-artifact@1111111111111111111111111111111111111111
         with:
           name: e2e-m3a-chaos-report
-          path: |
-            e2e/playwright-report
-            e2e/test-results
+          path: e2e/checked-reports
           retention-days: 7
 
   deploy-staging:

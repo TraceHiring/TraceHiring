@@ -48,6 +48,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_VARS } from './check-deploy-vars.mjs';
+import { CHECKED_DIR } from './lib/report-secrets.mjs';
 
 // ===================== YAML subset parser =====================
 
@@ -562,13 +563,17 @@ export const DEPLOY_CONCURRENCY = 'deploy-staging';
  * (a changed base starts no new run) or its repository, on every push of a milestone branch and on every
  * manual dispatch (their commit can be the head of a pull request; run_e2e steers e2e-staging only);
  * never on a push to main. It holds no secret and no environment (the general rules), and its artifact
- * is only the Playwright report and test results (synthetic data), kept at most 7 days.
+ * is only the checked Playwright report and test results (synthetic data), kept at most 7 days.
  */
 export const E2E_JOB = 'e2e-local';
 export const E2E_IF = "github.event_name != 'push' || github.ref != 'refs/heads/main'";
 export const E2E_MAX_MINUTES = 25;
 export const E2E_RUNNER = 'ubuntu-24.04';
-export const E2E_ARTIFACT_PATHS = Object.freeze(['e2e/playwright-report', 'e2e/test-results']);
+/**
+ * D1-SEC-3 (d): only the folder that scripts/lib/report-secrets.mjs fills with the reports it read and found clean of the
+ * run's secrets. Without that check the folder does not exist, so an unchecked report cannot be uploaded.
+ */
+export const E2E_ARTIFACT_PATHS = Object.freeze([CHECKED_DIR]);
 export const E2E_ARTIFACT_MAX_DAYS = 7;
 const E2E_RUN = /^\s*node scripts\/e2e-local\.mjs --ci\s*$/;
 
@@ -1904,7 +1909,17 @@ function checkLocalStackJob(doc, file, out, spec) {
     out.push(v(file, where, `${name} must run exactly ${spec.cmd} in one step with no if:`));
   }
   steps.forEach((s, i) => {
-    if (!isObj(s) || typeof s.uses !== 'string' || !/^actions\/upload-artifact@/i.test(s.uses)) {
+    if (!isObj(s)) return;
+    if (typeof s.uses !== 'string' || !/^actions\/upload-artifact@/i.test(s.uses)) {
+      if (JSON.stringify(s).includes(path.posix.basename(CHECKED_DIR))) {
+        out.push(
+          v(
+            file,
+            `${where}.steps[${i}]`,
+            `${name} may name ${CHECKED_DIR} only in its upload step (only scripts/e2e-local.mjs fills it, D1-SEC-3)`,
+          ),
+        );
+      }
       return;
     }
     const w = isObj(s.with) ? s.with : {};

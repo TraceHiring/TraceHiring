@@ -3,11 +3,13 @@
 // the slice spec only. Fakes only: the config is re-evaluated under an in-memory environment; no browser starts.
 // M3a A-25: the long m3a-chaos-*.spec.ts files run only in their own project (E2E_M3A_CHAOS=1, which
 // scripts/e2e-local.mjs --pg-fault-proxy sets), so they never enter the 25-minute e2e-local run.
-import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHAOS_PROJECT, CHAOS_REPORT, CHAOS_TRY_REPORT } from '../e2e-local.mjs';
+import { playwrightProject } from './fixtures/playwright-run.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const KEYS = [
@@ -201,4 +203,60 @@ describe('e2e/playwright.config.ts', () => {
     process.env['E2E_LOCAL'] = '1';
     await expect(load()).rejects.toThrow('not both');
   });
+});
+
+// D1-SEC-3 (c): PLAYWRIGHT_NO_COPY_PROMPT is an internal of Playwright that no documentation promises. The installed
+// Playwright itself runs here, without a browser: a spec that fails while a page is open (a stand-in, whose accessibility
+// snapshot holds a filled value), as a failing sign-in would. An upgrade that drops the switch fails the second case, one
+// that takes the snapshot another way fails the first.
+describe('the installed Playwright and PLAYWRIGHT_NO_COPY_PROMPT', () => {
+  const FILLED = randomBytes(16).toString('hex');
+  let project;
+  beforeAll(() => {
+    // As e2e/playwright.config.ts does it: set in the config, before a worker starts.
+    const config = (line) =>
+      `${line}\nexport default { testDir: '.', outputDir: './results', reporter: 'null' };`;
+    const spec = `import { test } from '@playwright/test';
+      const call = (run) => run();
+      const page = { _wrapApiCall: call, ariaSnapshot: async () => '- textbox: ' + process.env.FILLED };
+      const context = {
+        _wrapApiCall: call, tracing: {}, pages: () => [page],
+        request: { _wrapApiCall: call, tracing: {} },
+      };
+      test('fails', async ({ playwright }) => {
+        playwright._allContexts = () => [context];
+        throw new Error('on purpose');
+      });`;
+    project = playwrightProject({
+      'off/playwright.config.mjs': config("process.env['PLAYWRIGHT_NO_COPY_PROMPT'] = '1';"),
+      'off/a.spec.mjs': spec,
+      'on/playwright.config.mjs': config(''),
+      'on/a.spec.mjs': spec,
+    });
+  });
+  afterAll(() => project.remove());
+
+  /** Everything the failed run of this folder wrote. */
+  const written = (folder) => {
+    const env = { FILLED, PLAYWRIGHT_NO_COPY_PROMPT: '' };
+    expect(project.run(['--config', `${folder}/playwright.config.mjs`], env)).toBe(1);
+    const results = path.join(project.dir, folder, 'results');
+    return readdirSync(results, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => readFileSync(path.join(e.parentPath, e.name), 'utf8'))
+      .join('\n');
+  };
+
+  it('without it, a failed test writes the snapshot of the page into its results', () => {
+    const text = written('on');
+    expect(text).toContain('# Page snapshot');
+    expect(text).toContain(FILLED);
+  }, 60_000);
+
+  it('with it, the results tell the failure and hold no snapshot', () => {
+    const text = written('off');
+    expect(text).toContain('on purpose');
+    expect(text).not.toContain(FILLED);
+    expect(text).not.toContain('# Page snapshot');
+  }, 60_000);
 });

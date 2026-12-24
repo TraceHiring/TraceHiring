@@ -7,7 +7,7 @@
 // temporary state folder, and creates the synthetic users and org the real-flow spec signs in with.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -43,6 +43,7 @@ import {
   stackProcesses,
 } from '../e2e-local.mjs';
 import { JOBS_LOCAL_VARS, LOGIN_ROLES, dropLoginRolesSql } from '../lib/e2e-local-secrets.mjs';
+import { CHECKED_DIR } from '../lib/report-secrets.mjs';
 import { cleanupTempDirs, makeTempDir, writeFiles } from './fixtures/checks/temp-repo.mjs';
 
 afterEach(cleanupTempDirs);
@@ -62,6 +63,8 @@ const fakeStack = () => {
     API_URL: 'http://127.0.0.1:54321',
     DB_URL: db.toString(),
     PUBLISHABLE_KEY: `sb_publishable_${hex(8)}`,
+    SERVICE_ROLE_KEY: `service${hex(16)}`,
+    JWT_SECRET: hex(20),
   };
 };
 const JOBS_CONFIG =
@@ -101,6 +104,10 @@ function harness({
   parentEnv = {},
   writeFileFails = () => false,
   removeDirFails = false,
+  // Writes the run's own logs and manifest to the (temporary) root as well.
+  realFiles = false,
+  // Replaces the check of the reports.
+  publishReports,
   // --pg-fault-proxy: what starting the proxy does (a throw is a failed start).
   proxyStart = () => {},
   proxyStopFails = false,
@@ -275,9 +282,11 @@ function harness({
       const rel = path.relative(root, file).split(path.sep).join('/');
       if (writeFileFails(rel)) throw new Error(`ENOSPC: no space left, write '${rel}'`);
       h.written[rel] = text;
+      if (realFiles) writeFiles(root, { [rel]: text });
       h.events.push(`write ${rel}`);
     },
     env: { GITHUB_SHA: 'a'.repeat(40), ...parentEnv },
+    ...(publishReports === undefined ? {} : { publishReports }),
   };
   return h;
 }
@@ -1821,5 +1830,133 @@ describe('main', () => {
     expect(spec).toContain("env('E2E_JOBS_SCHEDULED_URL')");
     expect(spec).toContain("'E2E_M2_BULK_EMAIL'");
     expect(spec).toMatch(/recordMeasurement\(\s*testInfo,\s*'m2-at01',/);
+  });
+});
+
+// D1-SEC-3 (d), A-D1-14: with --ci the job uploads e2e/checked-reports only, and only this check fills it.
+describe('the reports that leave CI', () => {
+  const NOTE = 'e2e/test-results/a test/error-context.md';
+  const checked = (h) => {
+    const dir = path.join(h.root, ...CHECKED_DIR.split('/'));
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
+      .sort();
+  };
+  const OWN = [
+    'test-results/dc-d9.json',
+    ...['api', 'candidate', 'edge-jobs', 'recruiter'].map(
+      (n) => `test-results/stack-logs/${n}.log`,
+    ),
+  ];
+  /** Every secret value of a run, by the name the check gives it. */
+  const secretsOf = (h) => {
+    const api = envFile(secretOf(h, CONFIG.apiEnvFile));
+    const jobs = envFile(secretOf(h, CONFIG.jobsDevVars));
+    const stack = h.deps.stackEnv();
+    return {
+      E2E_USER_PASSWORD: h.operators[0].password,
+      MEDIA_LINK_HMAC_KEY: api.MEDIA_LINK_HMAC_KEY,
+      KEY_MANAGER_DEV_KEK: api.KEY_MANAGER_DEV_KEK,
+      CANDIDATE_TOKEN_PRIVATE_JWK: JSON.parse(api.CANDIDATE_TOKEN_PRIVATE_JWK).d,
+      ...Object.fromEntries(
+        [...dbUrls(api), ...dbUrls(jobs)].map(([, u]) => {
+          const { username, password } = new URL(u);
+          return [`the password of ${username}`, password];
+        }),
+      ),
+      SERVICE_ROLE_KEY: stack.SERVICE_ROLE_KEY,
+      JWT_SECRET: stack.JWT_SECRET,
+      DB_URL: stack.DB_URL,
+    };
+  };
+
+  it('a clean run: copies the reports, its own logs and the manifest, and says what it cannot see', async () => {
+    const h = harness({
+      realFiles: true,
+      onPlaywright: ({ root }) =>
+        writeFiles(root, { [NOTE]: 'clean', 'e2e/test-results/a test/video.webm': 'x' }),
+    });
+    expect(await main(h.deps)).toBe(0);
+    expect(checked(h)).toEqual(
+      ['test-results/a test/error-context.md', 'test-results/a test/video.webm', ...OWN].sort(),
+    );
+    expect(h.lines.join('\n')).toMatch(
+      /1 video or picture is in the upload; what it shows was not checked/,
+    );
+  });
+
+  it.each([0, 1])(
+    'Playwright exit %i: a file with any secret of the run stays out and fails it',
+    async (exit) => {
+      let count = 0;
+      const h = harness({
+        realFiles: true,
+        playwright: exit,
+        onPlaywright: (state) => {
+          const files = Object.entries(secretsOf(state)).map(([, value], i) => [
+            `e2e/test-results/t${i}/error-context.md`,
+            JSON.stringify({ text: `- textbox: ${value}` }),
+          ]);
+          count = files.length;
+          writeFiles(state.root, { [NOTE]: 'clean', ...Object.fromEntries(files) });
+        },
+      });
+      expect(await main(h.deps)).toBe(1);
+      expect(count).toBe(7 + LOGIN_ROLES.length);
+      const printed = h.lines.join('\n');
+      Object.entries(secretsOf(h)).forEach(([name, value], i) => {
+        expect(printed).toContain(
+          `e2e/test-results/t${i}/error-context.md holds the value of ${name}: not uploaded`,
+        );
+        expect(printed).not.toContain(value);
+      });
+      // The rest of the report is there, and the manifest says that the run failed.
+      expect(checked(h)).toEqual(['test-results/a test/error-context.md', ...OWN].sort());
+      const copy = path.join(h.root, ...CHECKED_DIR.split('/'), 'test-results', 'dc-d9.json');
+      expect(JSON.parse(readFileSync(copy, 'utf8'))).toMatchObject({
+        playwright_exit: exit,
+        result: 'fail',
+      });
+    },
+  );
+
+  it('nothing is uploaded and the run fails when the check itself fails', async () => {
+    const h = harness({
+      realFiles: true,
+      publishReports: ({ root }) => {
+        writeFiles(root, { [`${CHECKED_DIR}/half.txt`]: 'x' });
+        throw new Error(`cannot read ${hex(8)}`);
+      },
+    });
+    expect(await main(h.deps)).toBe(1);
+    expect(checked(h)).toEqual([]);
+    const printed = h.lines.join('\n');
+    expect(printed).toMatch(/could not check the reports \(error\): nothing is uploaded/);
+    expect(printed).not.toMatch(/cannot read/);
+  });
+
+  it('an earlier copy is gone before anything starts', async () => {
+    const seen = [];
+    const h = harness({
+      answer: (cmd, _args, state) => {
+        seen.push(checked(state));
+        return cmd === 'docker' ? { ...ok, status: 1 } : ok;
+      },
+    });
+    writeFiles(h.root, { [`${CHECKED_DIR}/test-results/old.txt`]: 'x' });
+    expect(await main(h.deps)).toBe(1);
+    expect(seen[0]).toEqual([]);
+  });
+
+  it('a run on a computer of ours copies nothing: nothing leaves it', async () => {
+    const h = harness({
+      argv: [],
+      realFiles: true,
+      onPlaywright: ({ root }) => writeFiles(root, { [NOTE]: 'x' }),
+    });
+    expect(await main(h.deps)).toBe(0);
+    expect(checked(h)).toEqual([]);
   });
 });
