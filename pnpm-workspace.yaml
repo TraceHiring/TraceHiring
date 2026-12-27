@@ -21,7 +21,7 @@ catalog:
   # 4.1.12 (published 2026-10-15) fixes GHSA-qxg6-89mg-rqv8 and GHSA-xp26-3454-mjgp in @vitest/mocker 4.1.11.
   vitest: 4.1.12
   '@cloudflare/vitest-pool-workers': 0.23.0
-  wrangler: 4.149.0
+  wrangler: 4.176.0
   # Security bump (2026-12-22): GHSA-p4f5-76q4-ffq7 (critical, code execution through a dev server exposed with --host,
   # >= 8.3.0 < 8.3.7). 8.3.8 (published 2026-11-11, past the two-week rule) is the newest 8.3 release.
   vite: 8.3.8
