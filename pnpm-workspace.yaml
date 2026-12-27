@@ -11,7 +11,7 @@ catalog:
   typescript: 6.0.3
   # 8.73.0 (published 2026-11-16, past the two-week rule) moves @typescript-eslint/typescript-estree to
   # minimatch ^11.0.1: fixes GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (2026-12-05).
-  typescript-eslint: 8.73.0
+  typescript-eslint: 8.76.0
   eslint: 9.39.5
   '@eslint/js': 9.39.5
   eslint-plugin-jsx-a11y: 6.10.2
